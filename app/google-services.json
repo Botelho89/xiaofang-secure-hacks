@@ -1,0 +1,42 @@
+{
+  "project_info": {
+    "project_number": "265679670660",
+    "firebase_url": "https://primeiro-projeto-2f1e1.firebaseio.com",
+    "project_id": "primeiro-projeto-2f1e1",
+    "storage_bucket": "primeiro-projeto-2f1e1.appspot.com"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:265679670660:android:08d99197cfec8de7",
+        "android_client_info": {
+          "package_name": "com.example.appalarme"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "265679670660-59u6a3picju39hp6pg69u8hq3b2fuuem.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyANYBgslVaC5-EmssmzijQOpNvkEwOTCS0"
+        }
+      ],
+      "services": {
+        "analytics_service": {
+          "status": 1
+        },
+        "appinvite_service": {
+          "status": 1,
+          "other_platform_oauth_client": []
+        },
+        "ads_service": {
+          "status": 2
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
