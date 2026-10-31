@@ -1,0 +1,212 @@
+#!/bin/sh
+source ./func.cgi
+require_auth
+
+SCRIPT_HOME="/media/mmcblk0p2/data/etc/scripts"
+source "/media/mmcblk0p2/data/etc/profile" >/dev/null 2>&1
+
+MSG_OK=""
+MSG_ERR=""
+VIEW_TITLE=""
+VIEW_CONTENT=""
+
+if [ -n "$F_script" ]; then
+  clean_s="$(printf '%s' "${F_script##*/}" | sed 's/[^a-zA-Z0-9._-]//g')"
+  if [ -n "$clean_s" ] && [ -e "$SCRIPT_HOME/$clean_s" ]; then
+    if [ "$F_cmd" = "view" ]; then
+      VIEW_TITLE="$clean_s"
+      VIEW_CONTENT="$(cat "$SCRIPT_HOME/$clean_s" 2>&1)"
+    elif [ "$REQUEST_METHOD" = "POST" ]; then
+      if ! verify_csrf; then
+        MSG_ERR="Token CSRF inválido."
+      else
+        case "$F_cmd" in
+          start)
+            OUT="$("$SCRIPT_HOME/$clean_s" start 2>&1)"
+            MSG_OK="Serviço '$clean_s' iniciado. $OUT"
+            ;;
+          stop)
+            OUT="$("$SCRIPT_HOME/$clean_s" stop 2>&1)"
+            MSG_OK="Serviço '$clean_s' parado. $OUT"
+            ;;
+          enable)
+            chmod a+x "$SCRIPT_HOME/$clean_s" 2>&1
+            MSG_OK="Inicialização automática no boot ativada para '$clean_s'."
+            ;;
+          disable)
+            chmod a-x "$SCRIPT_HOME/$clean_s" 2>&1
+            MSG_OK="Inicialização automática no boot desativada para '$clean_s'."
+            ;;
+        esac
+      fi
+    fi
+  else
+    MSG_ERR="Script inválido."
+  fi
+fi
+
+desc_for_script()
+{
+  case "$1" in
+    00-stop-cloud)  echo "Encerra aplicativos originais de nuvem da Xiaomi e descarrega watchdog" ;;
+    01-network)     echo "Gerencia conexão Wi-Fi (wpa_supplicant / DHCP / Access Point)" ;;
+    02-ntpd)        echo "Sincronização automática de data e hora via protocolo NTP" ;;
+    10-telnetd)     echo "Servidor Telnet legado (Porta 2323 — Recomendado manter desativado)" ;;
+    11-dropbear)    echo "Servidor SSH / SCP seguro (Porta 22 — Acesso administrativo)" ;;
+    12-ftpd)        echo "Servidor FTP sem autenticação (Porta 21 — Risco crítico se ativo)" ;;
+    20-rtsp-server) echo "Servidor de streaming de vídeo e áudio RTSP (Porta 554)" ;;
+    21-ir-control)  echo "Controle de filtro IR-Cut e LEDs infravermelhos de visão noturna" ;;
+    *)              echo "Script de inicialização customizado" ;;
+  esac
+}
+
+render_header "Gerenciador de Serviços" "scripts"
+
+if [ -n "$MSG_OK" ]; then
+  echo "<div class='alert alert-success'>$(html_escape "$MSG_OK")</div>"
+fi
+if [ -n "$MSG_ERR" ]; then
+  echo "<div class='alert alert-danger'>$(html_escape "$MSG_ERR")</div>"
+fi
+
+if [ -n "$VIEW_TITLE" ]; then
+  cat << EOF
+<div class="card">
+  <div class="card-header">
+    <div class="card-title">Código-Fonte: <code>$(html_escape "$VIEW_TITLE")</code></div>
+    <a href="/cgi-bin/scripts" class="btn btn-secondary btn-sm">Fechar Visualização</a>
+  </div>
+  <pre class="codebox">$(html_escape "$VIEW_CONTENT")</pre>
+</div>
+EOF
+fi
+
+cat << 'EOF'
+<div class="card">
+  <div class="card-header">
+    <div class="card-title">Serviços e Scripts de Inicialização (<code>/media/mmcblk0p2/data/etc/scripts</code>)</div>
+  </div>
+  <div class="tbl-wrap">
+    <table class="tbl">
+      <thead>
+        <tr>
+          <th>Serviço</th>
+          <th>Descrição</th>
+          <th>Boot Automático</th>
+          <th>Status Atual</th>
+          <th style="text-align:right;">Ações</th>
+        </tr>
+      </thead>
+      <tbody>
+EOF
+
+if [ -d "$SCRIPT_HOME" ]; then
+  for s in $(ls -A "$SCRIPT_HOME"); do
+    s_desc="$(desc_for_script "$s")"
+    is_exec=0
+    [ -x "$SCRIPT_HOME/$s" ] && is_exec=1
+
+    # Check status even if not +x by running sh "$SCRIPT_HOME/$s" status if status() exists
+    has_status=0
+    has_stop=0
+    grep -q "^status()" "$SCRIPT_HOME/$s" 2>/dev/null && has_status=1
+    grep -q "^stop()" "$SCRIPT_HOME/$s" 2>/dev/null && has_stop=1
+
+    st_out=""
+    st_rc=1
+    if [ "$has_status" = "1" ]; then
+      st_out="$(/bin/sh "$SCRIPT_HOME/$s" status 2>/dev/null)"
+      st_rc=$?
+    fi
+
+    if [ "$is_exec" = "1" ]; then
+      boot_badge="<span class='badge badge-success'>Ativo no Boot</span>"
+    else
+      boot_badge="<span class='badge badge-muted'>Desativado</span>"
+    fi
+
+    if [ "$has_status" = "1" ]; then
+      if [ "$st_rc" = "0" ] && [ -n "$st_out" ] && [ "$st_out" != "no pid" ]; then
+        if [ "$s" = "10-telnetd" ] || [ "$s" = "12-ftpd" ]; then
+          run_badge="<span class='badge badge-danger'>RODANDO ($(html_escape "$st_out"))</span>"
+        else
+          run_badge="<span class='badge badge-success'>RODANDO ($(html_escape "$st_out"))</span>"
+        fi
+        is_running=1
+      else
+        run_badge="<span class='badge badge-muted'>Parado</span>"
+        is_running=0
+      fi
+    else
+      run_badge="<span class='badge badge-muted'>Tarefa Única</span>"
+      is_running=0
+    fi
+
+    echo "<tr>"
+    echo "<td><strong><code>$(html_escape "$s")</code></strong></td>"
+    echo "<td style='color:var(--text-muted);font-size:0.82rem;'>$s_desc</td>"
+    echo "<td>$boot_badge</td>"
+    echo "<td>$run_badge</td>"
+    echo "<td style='text-align:right;white-space:nowrap;'>"
+
+    # Start / Stop form
+    if [ "$is_running" = "1" ] && [ "$has_stop" = "1" ]; then
+      if [ "$s" != "01-network" ]; then
+        cat << EOF
+<form method="post" action="/cgi-bin/scripts" style="display:inline;">
+  <input type="hidden" name="csrf" value="${CSRF_TOKEN}">
+  <input type="hidden" name="script" value="$s">
+  <input type="hidden" name="cmd" value="stop">
+  <button type="submit" class="btn btn-danger btn-sm">Parar</button>
+</form>
+EOF
+      fi
+    else
+      if [ "$is_exec" = "1" ]; then
+        cat << EOF
+<form method="post" action="/cgi-bin/scripts" style="display:inline;">
+  <input type="hidden" name="csrf" value="${CSRF_TOKEN}">
+  <input type="hidden" name="script" value="$s">
+  <input type="hidden" name="cmd" value="start">
+  <button type="submit" class="btn btn-success btn-sm">Iniciar</button>
+</form>
+EOF
+      fi
+    fi
+
+    # Enable / Disable boot form
+    if [ "$is_exec" = "1" ]; then
+      if [ "$s" != "01-network" ] && [ "$s" != "11-dropbear" ]; then
+        cat << EOF
+<form method="post" action="/cgi-bin/scripts" style="display:inline;margin-left:0.25rem;">
+  <input type="hidden" name="csrf" value="${CSRF_TOKEN}">
+  <input type="hidden" name="script" value="$s">
+  <input type="hidden" name="cmd" value="disable">
+  <button type="submit" class="btn btn-secondary btn-sm">Desativar Boot</button>
+</form>
+EOF
+      fi
+    else
+      cat << EOF
+<form method="post" action="/cgi-bin/scripts" style="display:inline;margin-left:0.25rem;">
+  <input type="hidden" name="csrf" value="${CSRF_TOKEN}">
+  <input type="hidden" name="script" value="$s">
+  <input type="hidden" name="cmd" value="enable">
+  <button type="submit" class="btn btn-secondary btn-sm">Ativar Boot</button>
+</form>
+EOF
+    fi
+
+    echo "<a href='/cgi-bin/scripts?cmd=view&script=$s' class='btn btn-secondary btn-sm' style='margin-left:0.25rem;'>Ver Código</a>"
+    echo "</td></tr>"
+  done
+fi
+
+cat << 'EOF'
+      </tbody>
+    </table>
+  </div>
+</div>
+EOF
+
+render_footer

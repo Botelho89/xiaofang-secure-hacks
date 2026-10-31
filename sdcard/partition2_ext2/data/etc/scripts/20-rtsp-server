@@ -1,0 +1,103 @@
+#!/bin/sh
+PIDFILE="/var/run/rtsp-server.pid"
+[ -f /etc/camera.conf ] && source /etc/camera.conf
+
+RTSP_WIDTH="${RTSP_WIDTH:-1920}"
+RTSP_HEIGHT="${RTSP_HEIGHT:-1080}"
+RTSP_BITRATE="${RTSP_BITRATE:-2048}"
+RTSP_FPS="${RTSP_FPS:-30}"
+RTSP_QUEUE="${RTSP_QUEUE:-15}"
+RTSP_PORT="${RTSP_PORT:-554}"
+RTSP_PATH="${RTSP_PATH:-unicast}"
+RTSP_AUDIO="${RTSP_AUDIO:-1}"
+RTSP_AUTH_ENABLED="${RTSP_AUTH_ENABLED:-0}"
+
+apply_isp()
+{
+  [ -n "$ISP_FLIP" ] && [ -w /proc/isp/mirror-flip/mode ] && echo "$ISP_FLIP" > /proc/isp/mirror-flip/mode 2>/dev/null
+  if [ -n "$ISP_BRIGHTNESS" ] && [ -w /proc/isp/filter/brightness ]; then
+    printf "0x%x\n" "$ISP_BRIGHTNESS" > /proc/isp/filter/brightness 2>/dev/null
+  fi
+  if [ -n "$ISP_CONTRAST" ] && [ -w /proc/isp/filter/contrast ]; then
+    printf "0x%x\n" "$ISP_CONTRAST" > /proc/isp/filter/contrast 2>/dev/null
+  fi
+  if [ -n "$ISP_SHARPNESS" ] && [ -w /proc/isp/filter/sharpness ]; then
+    printf "0x%x\n" "$ISP_SHARPNESS" > /proc/isp/filter/sharpness 2>/dev/null
+  fi
+  [ -n "$ISP_DRC" ] && [ -w /proc/isp/drc/enable ] && echo "$ISP_DRC" > /proc/isp/drc/enable 2>/dev/null
+  [ -n "$ISP_NR3D" ] && [ -w /proc/isp/nr3d/enable ] && echo "$ISP_NR3D" > /proc/isp/nr3d/enable 2>/dev/null
+  [ -n "$ISP_HZ" ] && [ -w /proc/isp/ae/light-freqency-hz ] && echo "$ISP_HZ" > /proc/isp/ae/light-freqency-hz 2>/dev/null
+  if [ -n "$ISP_OSD" ] && [ -w /proc/isp/osd/0/enable ]; then
+    if [ "$ISP_OSD" = "0x1" ] || [ "$ISP_OSD" = "1" ]; then
+      [ -n "$ISP_OSD_TXT" ] && echo "$ISP_OSD_TXT" > /proc/isp/osd/0/txt 2>/dev/null
+      echo "0x1" > /proc/isp/osd/0/timestamp 2>/dev/null
+      echo "0x1" > /proc/isp/osd/0/enable 2>/dev/null
+    else
+      echo "0x0" > /proc/isp/osd/0/enable 2>/dev/null
+    fi
+  fi
+}
+
+status()
+{
+  pid="$(cat "$PIDFILE" 2>/dev/null)"
+  if [ "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+    echo "PID: $pid"
+    return 0
+  fi
+  pid="$(pidof snx_rtsp_server_auth snx_rtsp_server 2>/dev/null | awk "{print \$1}")"
+  if [ "$pid" ]; then
+    echo "$pid" > "$PIDFILE"
+    echo "PID: $pid"
+    return 0
+  fi
+  return 1
+}
+
+start()
+{
+  stop >/dev/null 2>&1
+  sleep 1
+  LOG=/dev/null
+  ARGS="-W $RTSP_WIDTH -H $RTSP_HEIGHT -Q $RTSP_QUEUE -b $RTSP_BITRATE -F $RTSP_FPS -P $RTSP_PORT -u $RTSP_PATH"
+  if [ "$RTSP_AUDIO" = "1" ]; then
+    ARGS="$ARGS -a"
+  fi
+  echo "Starting RTSP server ($RTSP_WIDTH x $RTSP_HEIGHT @ ${RTSP_BITRATE}kbps, port $RTSP_PORT)..."
+  if [ -x /media/mmcblk0p2/data/usr/bin/snx_rtsp_server_auth ] && [ -d /media/mmcblk0p2/data/usr/lib/rtsp_lib ]; then
+    if [ "$RTSP_AUTH_ENABLED" = "1" ] && [ -n "$RTSP_USER" ] && [ -n "$RTSP_PASS" ]; then
+      LD_LIBRARY_PATH=/media/mmcblk0p2/data/usr/lib/rtsp_lib /media/mmcblk0p2/data/usr/bin/snx_rtsp_server_auth -A "${RTSP_USER}:${RTSP_PASS}" $ARGS >$LOG 2>&1 &
+    else
+      LD_LIBRARY_PATH=/media/mmcblk0p2/data/usr/lib/rtsp_lib /media/mmcblk0p2/data/usr/bin/snx_rtsp_server_auth $ARGS >$LOG 2>&1 &
+    fi
+  else
+    snx_rtsp_server $ARGS >$LOG 2>&1 &
+  fi
+  echo "$!" > "$PIDFILE"
+  sleep 1
+  apply_isp
+}
+
+stop()
+{
+  pid="$(cat "$PIDFILE" 2>/dev/null)"
+  if [ "$pid" ]; then
+    kill "$pid" 2>/dev/null
+    rm -f "$PIDFILE"
+  fi
+  killall snx_rtsp_server_auth snx_rtsp_server 2>/dev/null
+}
+
+if [ $# -eq 0 ]; then
+  start
+else
+  case $1 in
+    start|stop|status|apply_isp)
+      $1
+      ;;
+    restart)
+      stop
+      start
+      ;;
+  esac
+fi

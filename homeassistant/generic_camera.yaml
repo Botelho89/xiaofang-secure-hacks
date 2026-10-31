@@ -1,0 +1,13 @@
+# Configuração da Xiaomi XiaoFang no Home Assistant
+# Adicione este bloco ao seu configuration.yaml se estiver usando a integração Generic Camera
+
+camera:
+  - platform: generic
+    name: "XiaoFang Câmera"
+    # Se o stream RTSP estiver sem autenticação:
+    still_image_url: ""
+    stream_source: "rtsp://192.168.0.201:554/unicast"
+    # Se você ativou usuário e senha no painel Web da câmera (aba Câmera & RTSP):
+    # stream_source: "rtsp://admin:sua_senha@192.168.0.201:554/unicast"
+    rtsp_transport: tcp
+    verify_ssl: false
