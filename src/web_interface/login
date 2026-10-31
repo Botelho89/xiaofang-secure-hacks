@@ -1,0 +1,223 @@
+#!/bin/sh
+source ./func.cgi
+init_auth_config
+parse_params
+
+ERR_MSG=""
+INFO_MSG=""
+NOW="$(date +%s 2>/dev/null || echo 0)"
+SAFE_IP="$(printf '%s' "$REMOTE_ADDR" | sed 's/[^0-9a-fA-F.:]/_/g')"
+FAIL_FILE="$SESSION_DIR/fail_${SAFE_IP}"
+
+if [ "$F_cmd" = "logout" ]; then
+  sid="$(get_cookie_sid)"
+  [ -n "$sid" ] && rm -f "$SESSION_DIR/sess_$sid" 2>/dev/null
+  echo "Content-type: text/html; charset=utf-8"
+  echo "Set-Cookie: fang_sid=deleted; Path=/; Max-Age=0; HttpOnly"
+  echo ""
+  HEADERS_SENT=1
+  INFO_MSG="Sessão encerrada com segurança."
+elif [ "$REQUEST_METHOD" = "POST" ]; then
+  FAIL_COUNT=0
+  FAIL_TIME=0
+  [ -f "$FAIL_FILE" ] && source "$FAIL_FILE" 2>/dev/null
+  DIFF=$((NOW - FAIL_TIME))
+  if [ "$FAIL_COUNT" -ge 5 ] && [ "$DIFF" -lt 60 ]; then
+    WAIT_LEFT=$((60 - DIFF))
+    ERR_MSG="Muitas tentativas inválidas. Aguarde ${WAIT_LEFT}s antes de tentar novamente."
+  else
+    if [ "$DIFF" -ge 60 ]; then
+      FAIL_COUNT=0
+    fi
+    in_user="$F_user"
+    in_pass="$F_pass"
+    calc_hash="$(printf '%s:%s' "$WEB_SALT" "$in_pass" | sha3sum | awk '{print $1}')"
+    if { [ "$in_user" = "admin" ] || [ "$in_user" = "root" ] || [ "$in_user" = "$WEB_USER" ]; } && [ "$calc_hash" = "$WEB_HASH" ]; then
+      rm -f "$FAIL_FILE" 2>/dev/null
+      NEW_SID="$(dd if=/dev/urandom bs=32 count=1 2>/dev/null | sha1sum | awk '{print $1}')"
+      NEW_CSRF="$(dd if=/dev/urandom bs=24 count=1 2>/dev/null | sha1sum | awk '{print $1}')"
+      cat << EOF > "$SESSION_DIR/sess_${NEW_SID}"
+SESS_IP="$REMOTE_ADDR"
+SESS_CSRF="$NEW_CSRF"
+SESS_TIME="$NOW"
+EOF
+      chmod 600 "$SESSION_DIR/sess_${NEW_SID}"
+      echo "Content-type: text/html; charset=utf-8"
+      echo "Set-Cookie: fang_sid=${NEW_SID}; Path=/; HttpOnly; SameSite=Strict"
+      echo ""
+      cat << 'EOF'
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="refresh" content="0;url=/cgi-bin/status">
+<script>window.location.replace("/cgi-bin/status");</script>
+</head>
+<body style="background:#0f172a;color:#f1f5f9;font-family:sans-serif;text-align:center;padding-top:20vh;">
+Autenticado! Carregando painel...
+</body>
+</html>
+EOF
+      exit 0
+    else
+      FAIL_COUNT=$((FAIL_COUNT + 1))
+      cat << EOF > "$FAIL_FILE"
+FAIL_COUNT=$FAIL_COUNT
+FAIL_TIME=$NOW
+EOF
+      ERR_MSG="Usuário ou senha incorretos ($FAIL_COUNT/5 tentativas)."
+    fi
+  fi
+else
+  if check_session; then
+    echo "Content-type: text/html; charset=utf-8"
+    echo ""
+    cat << 'EOF'
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="refresh" content="0;url=/cgi-bin/status">
+<script>window.location.replace("/cgi-bin/status");</script>
+</head>
+<body style="background:#0f172a;"></body>
+</html>
+EOF
+    exit 0
+  fi
+fi
+
+CAM_HOST="$(cat /etc/hostname 2>/dev/null || echo 'XiaoFang')"
+if [ "$HEADERS_SENT" != "1" ]; then
+  echo "Content-type: text/html; charset=utf-8"
+  echo "Cache-Control: no-store, no-cache, must-revalidate"
+  echo ""
+fi
+
+cat << EOF
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Login — ${CAM_HOST}</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  background: radial-gradient(circle at top, #1e293b 0%, #0f172a 70%);
+  color: #f1f5f9;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.25rem;
+}
+.login-card {
+  width: 100%;
+  max-width: 400px;
+  background: rgba(30, 41, 59, 0.92);
+  border: 1px solid #334155;
+  border-radius: 16px;
+  padding: 2rem 1.75rem;
+  box-shadow: 0 20px 45px rgba(0, 0, 0, 0.45);
+}
+.logo-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-bottom: 1.5rem;
+  text-align: center;
+}
+.logo-badge {
+  width: 54px;
+  height: 54px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #0284c7, #38bdf8);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 1.4rem;
+  color: #fff;
+  margin-bottom: 0.85rem;
+  box-shadow: 0 6px 20px rgba(56, 189, 248, 0.35);
+}
+h1 { font-size: 1.25rem; font-weight: 700; margin-bottom: 0.25rem; }
+.subtitle { font-size: 0.82rem; color: #94a3b8; }
+.alert {
+  padding: 0.75rem 0.9rem;
+  border-radius: 8px;
+  font-size: 0.82rem;
+  margin-bottom: 1.1rem;
+}
+.alert-err { background: rgba(239, 68, 68, 0.15); border: 1px solid rgba(239, 68, 68, 0.4); color: #fca5a5; }
+.alert-info { background: rgba(34, 197, 94, 0.15); border: 1px solid rgba(34, 197, 94, 0.4); color: #86efac; }
+.form-group { margin-bottom: 1.1rem; }
+label { display: block; font-size: 0.8rem; font-weight: 600; color: #cbd5e1; margin-bottom: 0.4rem; }
+input {
+  width: 100%;
+  background: #0b1120;
+  border: 1px solid #334155;
+  color: #f1f5f9;
+  padding: 0.65rem 0.85rem;
+  border-radius: 8px;
+  font-size: 0.92rem;
+  outline: none;
+}
+input:focus { border-color: #38bdf8; }
+button {
+  width: 100%;
+  background: linear-gradient(135deg, #0284c7, #0369a1);
+  color: #fff;
+  border: none;
+  padding: 0.7rem;
+  border-radius: 8px;
+  font-size: 0.92rem;
+  font-weight: 600;
+  cursor: pointer;
+  margin-top: 0.4rem;
+  transition: opacity 0.15s;
+}
+button:hover { opacity: 0.92; }
+.footer-note {
+  margin-top: 1.35rem;
+  text-align: center;
+  font-size: 0.74rem;
+  color: #64748b;
+}
+</style>
+</head>
+<body>
+  <div class="login-card">
+    <div class="logo-wrap">
+      <div class="logo-badge">XF</div>
+      <h1>${CAM_HOST}</h1>
+      <div class="subtitle">Painel de Controle Seguro &bull; ${SERVER_ADDR}</div>
+    </div>
+EOF
+
+if [ -n "$ERR_MSG" ]; then
+  echo "<div class='alert alert-err'>$(html_escape "$ERR_MSG")</div>"
+fi
+if [ -n "$INFO_MSG" ]; then
+  echo "<div class='alert alert-info'>$(html_escape "$INFO_MSG")</div>"
+fi
+
+cat << 'EOF'
+    <form method="post" action="/cgi-bin/login">
+      <div class="form-group">
+        <label for="user">Usuário</label>
+        <input type="text" id="user" name="user" value="admin" required autocomplete="username">
+      </div>
+      <div class="form-group">
+        <label for="pass">Senha</label>
+        <input type="password" id="pass" name="pass" placeholder="Digite a senha de acesso" required autofocus autocomplete="current-password">
+      </div>
+      <button type="submit">Entrar no Painel</button>
+    </form>
+    <div class="footer-note">Protegido por sessão autenticada SHA3-512 &amp; Anti-Bruteforce</div>
+  </div>
+</body>
+</html>
+EOF

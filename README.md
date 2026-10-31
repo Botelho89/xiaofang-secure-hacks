@@ -133,3 +133,29 @@ cd ~/Downloads/xiaofang-secure-hacks
 sudo ./prepare_sdcard.sh /dev/sdX
 ```
 *(Substitua `/dev/sdX` pelo dispositivo real do seu leitor de cartão microSD).*
+
+
+---
+
+## 8. Estrutura de Código-Fonte do Projeto (`src/`)
+
+Para manter o repositório organizado e desacoplado dos binários prontos para gravação no SD card, o código-fonte está estruturado em:
+
+```text
+src/
+├── snx_rtsp_server/          # Código-fonte completo em C++ do servidor RTSP
+│   ├── main.cpp              # Ponto de entrada com a flag -A de autenticação
+│   ├── Makefile              # Regras de compilação cruzada para o chip Sonix
+│   ├── BUILD_INSTRUCTIONS.md # Manual técnico detalhado de compilação
+│   ├── include/              # Cabeçalhos do hardware Sonix (sn98600_v4l2.h, etc.)
+│   └── live/                 # Biblioteca LIVE555 Media Server integrada
+│
+└── web_interface/            # Código-fonte da nova interface Web responsiva
+    ├── func.cgi              # Núcleo de autenticação SHA3-512, CSRF e parser seguro
+    ├── login                 # Tela de login com proteção anti-força bruta
+    ├── status                # Painel de monitoramento do sistema e streaming
+    ├── camera                # Ajustes de resolução, taxa de bits e controles ISP
+    ├── scripts               # Gerenciador de inicialização de serviços
+    ├── network               # Varredura e configuração de redes Wi-Fi
+    └── security              # Auditoria, alteração de senhas e reboot seguro
+```
