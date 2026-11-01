@@ -39,8 +39,8 @@ status() {
 
 stop() {
   echo "[+] Parando servicos de rede..."
-  killall -9 wpa_supplicant udhcpc udhcpd 2>/dev/null || true
-  rm -f "$PIDFILE" /var/run/udhcpc.pid /var/run/udhcpd.pid "$MODE_FILE" 2>/dev/null
+  killall -9 hostapd wpa_supplicant udhcpc udhcpd 2>/dev/null || true
+  rm -f "$PIDFILE" /var/run/hostapd.pid /var/run/udhcpc.pid /var/run/udhcpd.pid "$MODE_FILE" 2>/dev/null
 }
 
 start_ap() {
@@ -58,24 +58,33 @@ start_ap() {
   
   ifconfig lo up 2>/dev/null
   ifconfig wlan0 down 2>/dev/null
-  
-  # Configura interface wlan0 em modo Master (AP) com IP estático 192.168.4.1
-  iwconfig wlan0 mode Master 2>/dev/null || true
-  iwconfig wlan0 essid "$ap_ssid" 2>/dev/null || true
+  sleep 1
   ifconfig wlan0 192.168.4.1 netmask 255.255.255.0 up
   
-  # Gera configuração do wpa_supplicant em modo AP
-  cat << EOF > /var/run/wpa_ap.conf
-ctrl_interface=/var/run/wpa_supplicant
-ap_scan=2
-network={
-	ssid="${ap_ssid}"
-	mode=2
-	key_mgmt=NONE
-	frequency=2437
-}
+  # Gera configuração do hostapd para o driver Realtek rtl871xdrv (RTL8188EU)
+  cat << EOF > /var/run/hostapd.conf
+interface=wlan0
+ctrl_interface=/var/run/hostapd
+driver=rtl871xdrv
+beacon_int=100
+hw_mode=g
+channel=6
+ieee80211n=1
+wme_enabled=1
+ht_capab=[SHORT-GI-20][SHORT-GI-40]
+max_num_sta=8
+auth_algs=1
+ignore_broadcast_ssid=0
+ssid=${ap_ssid}
 EOF
-  wpa_supplicant -B -i wlan0 -c /var/run/wpa_ap.conf -P "$PIDFILE" 2>/dev/null || true
+
+  # Inicia hostapd dedicado da Realtek
+  mkdir -p /var/run/hostapd
+  if [ -x /usr/sbin/hostapd ]; then
+    /usr/sbin/hostapd -B -P /var/run/hostapd.pid /var/run/hostapd.conf >/dev/null 2>&1
+  elif [ -x /sbin/hostapd ]; then
+    /sbin/hostapd -B -P /var/run/hostapd.pid /var/run/hostapd.conf >/dev/null 2>&1
+  fi
 
   # Inicia servidor DHCP local (udhcpd) para distribuir IPs na faixa 192.168.4.x
   mkdir -p /var/lib/misc
@@ -87,6 +96,7 @@ EOF
   fi
   
   echo "ap" > "$MODE_FILE"
+  fang-led orange 2>/dev/null || true
   echo "[+] Hotspot ativo com sucesso!"
   echo "    Conecte seu celular ou computador na rede Wi-Fi '$ap_ssid'"
   echo "    Acesse no navegador: http://192.168.4.1/"
@@ -111,6 +121,7 @@ start_client() {
   if [ -n "$cur_ip" ] && [ "$cur_ip" != "192.168.4.1" ]; then
     echo "[+] Conexao Wi-Fi estabelecida com sucesso! IP: $cur_ip"
     echo "client" > "$MODE_FILE"
+    fang-led blue 2>/dev/null || true
     # Mantém daemon de DHCP rodando em segundo plano para renovação de leases
     udhcpc -i wlan0 -b -p /var/run/udhcpc.pid -s "$SCRIPT_DHCP" >/dev/null 2>&1
     return 0

@@ -16,8 +16,10 @@ MODE_FILE="/var/run/wifi_mode"
 
 # Pisca o LED de status para fornecer feedback visual ao usuário
 blink_feedback() {
-  local count="${1:-5}"
-  if [ -x "$BLINK_TOOL" ]; then
+  local count="${1:-6}"
+  if [ -x "/usr/bin/fang-led" ]; then
+    /usr/bin/fang-led blink "$count" &
+  elif [ -x "$BLINK_TOOL" ]; then
     "$BLINK_TOOL" -t 80 2>/dev/null &
   elif [ -x "$GPIO_LED" ]; then
     (
@@ -26,6 +28,17 @@ blink_feedback() {
         "$GPIO_LED" -n 3 -m 1 -v 1 2>/dev/null
         usleep 100000 2>/dev/null || sleep 1
         "$GPIO_LED" -n 3 -m 1 -v 0 2>/dev/null
+        usleep 100000 2>/dev/null || sleep 1
+        i=$((i + 1))
+      done
+    ) &
+  else
+    (
+      i=0
+      while [ $i -lt "$count" ]; do
+        echo 1 > /sys/class/gpio/gpio3/value 2>/dev/null
+        usleep 100000 2>/dev/null || sleep 1
+        echo 0 > /sys/class/gpio/gpio3/value 2>/dev/null
         usleep 100000 2>/dev/null || sleep 1
         i=$((i + 1))
       done
@@ -58,10 +71,10 @@ is_button_pressed() {
 monitor_loop() {
   echo "[+] Monitor do botao SETUP ativo (PID $$)..."
 
-  # Tenta exportar GPIO 2 no sysfs se suportado pelo kernel
-  if [ -d /sys/class/gpio ] && [ ! -d /sys/class/gpio/gpio2 ]; then
-    echo 2 > /sys/class/gpio/export 2>/dev/null
-    echo in > /sys/class/gpio/gpio2/direction 2>/dev/null
+  # Tenta exportar GPIO 2 e GPIO 3 no sysfs se suportado pelo kernel
+  if [ -d /sys/class/gpio ]; then
+    [ ! -d /sys/class/gpio/gpio2 ] && echo 2 > /sys/class/gpio/export 2>/dev/null && echo in > /sys/class/gpio/gpio2/direction 2>/dev/null
+    [ ! -d /sys/class/gpio/gpio3 ] && echo 3 > /sys/class/gpio/export 2>/dev/null && echo out > /sys/class/gpio/gpio3/direction 2>/dev/null
   fi
 
   hold_count=0
@@ -150,3 +163,4 @@ case "$1" in
     fi
     ;;
 esac
+

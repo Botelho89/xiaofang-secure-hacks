@@ -42,6 +42,14 @@ MODULES_DIR="/lib/modules/2.6.35.12/kernel/drivers"
 insmod $MODULES_DIR/snx_gpio.ko 2>/dev/null
 insmod $MODULES_DIR/snx_nvram.ko 2>/dev/null
 
+# Initialize GPIO pins (GPIO 2: SETUP button input, GPIO 3: Status LED output)
+if [ -d /sys/class/gpio ]; then
+    echo 2 > /sys/class/gpio/export 2>/dev/null
+    echo in > /sys/class/gpio/gpio2/direction 2>/dev/null
+    echo 3 > /sys/class/gpio/export 2>/dev/null
+    echo out > /sys/class/gpio/gpio3/direction 2>/dev/null
+fi
+
 # Power on the SmartSens SC2135 image sensor
 if [ -x /usr/bin/gpio_ms1 ]; then
     /usr/bin/gpio_ms1 -n 6 -m 1 -v 1

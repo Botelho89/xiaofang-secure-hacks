@@ -73,6 +73,9 @@ if [ "$CFG_WIFI" = "s" ] || [ "$CFG_WIFI" = "S" ] || [ "$CFG_WIFI" = "sim" ] || 
   read -p "  -> Digite o nome da rede Wi-Fi (SSID): " WIFI_SSID
   read -s -p "  -> Digite a senha do Wi-Fi (deixe em branco se aberta): " WIFI_PASS
   echo ""
+  # Limpa aspas ou espaços acidentais nas pontas
+  WIFI_SSID="$(echo "$WIFI_SSID" | tr -d '"\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+  WIFI_PASS="$(echo "$WIFI_PASS" | tr -d '"\r\n')"
   if [ -n "$WIFI_SSID" ]; then
     echo "[+] Wi-Fi registrado: SSID '$WIFI_SSID'"
   fi
@@ -136,8 +139,9 @@ mount "$P2_DEV" "$MNT_P2"
 
 echo "[+] Copiando arquivos da Partição 1 (Boot / Gatilho de Inicialização)..."
 if [ -d "$BOOT_SRC" ]; then
-  cp -a "$BOOT_SRC/snx_autorun.sh" "$MNT_P1"/
-  [ -f "$BOOT_SRC/wifi.txt.example" ] && cp -a "$BOOT_SRC/wifi.txt.example" "$MNT_P1"/
+  # FAT32 não suporta permissões POSIX/chown; usar cp normal sem tentar preservar dono
+  cp "$BOOT_SRC/snx_autorun.sh" "$MNT_P1"/
+  [ -f "$BOOT_SRC/wifi.txt.example" ] && cp "$BOOT_SRC/wifi.txt.example" "$MNT_P1"/
 fi
 touch "$MNT_P1/ENABLE_CUSTOM_BOOT" "$MNT_P1/ENABLE_TEST_BOOT"
 
@@ -152,22 +156,23 @@ fi
 
 echo "[+] Instalando script de transição (pivot_boot) na Partição 2..."
 if [ -f "$BOOT_SRC/pivot_boot.sh" ]; then
-  cp -a "$BOOT_SRC/pivot_boot.sh" "$MNT_P2/pivot_boot.sh"
+  cp "$BOOT_SRC/pivot_boot.sh" "$MNT_P2/pivot_boot.sh"
   chmod 755 "$MNT_P2/pivot_boot.sh"
 fi
 
 echo "[+] Criando diretórios padrão de sistema (proc, sys, dev, tmp, etc.)..."
-mkdir -p "$MNT_P2"/proc "$MNT_P2"/sys "$MNT_P2"/dev "$MNT_P2"/tmp "$MNT_P2"/var/log "$MNT_P2"/var/run "$MNT_P2"/var/lock "$MNT_P2"/root "$MNT_P2"/mnt "$MNT_P2"/rom "$MNT_P2"/var/lib/misc
+mkdir -p "$MNT_P2"/proc "$MNT_P2"/sys "$MNT_P2"/dev "$MNT_P2"/tmp "$MNT_P2"/var/log "$MNT_P2"/var/run "$MNT_P2"/var/lock "$MNT_P2"/root "$MNT_P2"/mnt "$MNT_P2"/rom "$MNT_P2"/var/lib/misc "$MNT_P2"/usr/sbin
 chmod 1777 "$MNT_P2"/tmp
 
 echo "[+] Copiando arquivos base do XiaoFang Secure OS (RootFS Overlay)..."
 if [ -d "$OVERLAY_SRC" ]; then
-  cp -a "$OVERLAY_SRC"/* "$MNT_P2"/
+  cp -a "$OVERLAY_SRC"/. "$MNT_P2"/
 fi
 
 # Aplica credenciais no wpa_supplicant.conf se informado
 if [ -n "$WIFI_SSID" ]; then
-  cat << EOF > "$MNT_P2/etc/wpa_supplicant.conf"
+  if [ -n "$WIFI_PASS" ]; then
+    cat << EOF > "$MNT_P2/etc/wpa_supplicant.conf"
 ctrl_interface=/var/run/wpa_supplicant
 ctrl_interface_group=0
 ap_scan=1
@@ -182,6 +187,18 @@ network={
 	priority=2
 }
 EOF
+  else
+    cat << EOF > "$MNT_P2/etc/wpa_supplicant.conf"
+ctrl_interface=/var/run/wpa_supplicant
+ctrl_interface_group=0
+ap_scan=1
+
+network={
+	ssid="${WIFI_SSID}"
+	key_mgmt=NONE
+}
+EOF
+  fi
 fi
 
 # Cria compatibilidade para caminhos legados (/media/mmcblk0p2/data/...)
@@ -190,9 +207,10 @@ ln -sf / "$MNT_P2/media/mmcblk0p2/data" 2>/dev/null || true
 
 echo "[+] Ajustando permissões essenciais de execução e segurança..."
 chmod 755 "$MNT_P1/snx_autorun.sh" 2>/dev/null || true
-chmod -R 755 "$MNT_P2"/bin "$MNT_P2"/sbin "$MNT_P2"/usr/bin "$MNT_P2"/usr/share/udhcpc "$MNT_P2"/www "$MNT_P2"/etc/scripts
+chown -R 0:0 "$MNT_P2" 2>/dev/null || true
+chmod -R 755 "$MNT_P2"/bin "$MNT_P2"/sbin "$MNT_P2"/usr/bin "$MNT_P2"/usr/sbin "$MNT_P2"/lib "$MNT_P2"/usr/lib "$MNT_P2"/usr/share/udhcpc "$MNT_P2"/www "$MNT_P2"/etc/scripts 2>/dev/null || true
 chmod 644 "$MNT_P2"/etc/scripts/10-telnetd "$MNT_P2"/etc/scripts/12-ftpd 2>/dev/null || true
-chmod 755 "$MNT_P2"/etc/init.d/rcS "$MNT_P2"/pivot_boot.sh
+chmod 755 "$MNT_P2"/etc/init.d/rcS "$MNT_P2"/pivot_boot.sh 2>/dev/null || true
 chmod 600 "$MNT_P2"/etc/shadow "$MNT_P2"/etc/wpa_supplicant.conf "$MNT_P2"/etc/camera.conf "$MNT_P2"/etc/fang_web.conf 2>/dev/null || true
 
 echo "[+] Sincronizando dados com o cartão microSD (isso pode levar alguns segundos)..."

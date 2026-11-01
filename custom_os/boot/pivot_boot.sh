@@ -33,7 +33,8 @@ if [ -f "/media/mmcblk0p1/wifi.txt" ]; then
     w_pass="$(grep -iE '^(psk|password|pass)=' /media/mmcblk0p1/wifi.txt 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '\r\n"')"
     if [ -n "$w_ssid" ]; then
         echo "[+] Configurando Wi-Fi a partir de /media/mmcblk0p1/wifi.txt (SSID: $w_ssid)..." >> "$LOG_FILE"
-        cat << EOF > "$NEW_ROOT/etc/wpa_supplicant.conf"
+        if [ -n "$w_pass" ]; then
+            cat << EOF > "$NEW_ROOT/etc/wpa_supplicant.conf"
 ctrl_interface=/var/run/wpa_supplicant
 ctrl_interface_group=0
 ap_scan=1
@@ -48,6 +49,18 @@ network={
 	priority=2
 }
 EOF
+        else
+            cat << EOF > "$NEW_ROOT/etc/wpa_supplicant.conf"
+ctrl_interface=/var/run/wpa_supplicant
+ctrl_interface_group=0
+ap_scan=1
+
+network={
+	ssid="${w_ssid}"
+	key_mgmt=NONE
+}
+EOF
+        fi
         chmod 600 "$NEW_ROOT/etc/wpa_supplicant.conf"
     fi
 elif [ -f "/media/mmcblk0p1/wpa_supplicant.conf" ] && ! grep -q "SUA_REDE_WIFI" "/media/mmcblk0p1/wpa_supplicant.conf" 2>/dev/null; then
