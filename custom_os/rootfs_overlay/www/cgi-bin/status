@@ -1,0 +1,263 @@
+#!/bin/sh
+source ./func.cgi
+require_auth
+
+MSG_OK=""
+MSG_ERR=""
+
+if [ "$REQUEST_METHOD" = "POST" ]; then
+  if ! verify_csrf; then
+    MSG_ERR="Token de segurança (CSRF) inválido. Recarregue a página."
+  else
+    case "$F_form_action" in
+      set_sys)
+        clean_tz="$(printf '%s' "$F_tz" | sed 's/[^a-zA-Z0-9+:_-]//g')"
+        clean_host="$(printf '%s' "$F_hostname" | sed 's/[^a-zA-Z0-9._-]//g')"
+        if [ -n "$clean_tz" ]; then
+          echo "$clean_tz" > /etc/TZ
+          export TZ="$clean_tz"
+        fi
+        if [ -n "$clean_host" ]; then
+          echo "$clean_host" > /etc/hostname
+          hostname "$clean_host" 2>/dev/null
+        fi
+        MSG_OK="Configurações de fuso horário e hostname salvas com sucesso."
+        ;;
+      sync_ntp)
+        if [ -x "$SCRIPT_DIR/02-ntpd" ]; then
+          "$SCRIPT_DIR/02-ntpd" restart >/dev/null 2>&1 &
+        else
+          killall ntpd 2>/dev/null
+          ntpd -p pool.ntp.org -p time.google.com -p a.st1.ntp.br -p b.st1.ntp.br &
+        fi
+        MSG_OK="Sincronização de horário via NTP iniciada em segundo plano."
+        ;;
+      apply_cfg)
+        h_en=0
+        c_dis=0
+        [ -n "$F_hacks_enable" ] && h_en=1
+        [ -n "$F_disable_cloud" ] && c_dis=1
+        if [ -f /etc/fang_hacks.cfg ]; then
+          sed -i "s/^HACKS_ENABLED=.*/HACKS_ENABLED=$h_en/; s/^DISABLE_CLOUD=.*/DISABLE_CLOUD=$c_dis/" /etc/fang_hacks.cfg
+        fi
+        MSG_OK="Parâmetros de inicialização salvos em /etc/fang_hacks.cfg."
+        ;;
+    esac
+  fi
+fi
+
+[ -f /etc/fang_hacks.cfg ] && source /etc/fang_hacks.cfg
+[ -f "$CAMERA_CONF" ] && source "$CAMERA_CONF"
+[ -f /etc/camera.conf ] && source /etc/camera.conf
+
+RTSP_WIDTH="${RTSP_WIDTH:-1920}"
+RTSP_HEIGHT="${RTSP_HEIGHT:-1080}"
+RTSP_BITRATE="${RTSP_BITRATE:-2048}"
+RTSP_PORT="${RTSP_PORT:-554}"
+RTSP_PATH="${RTSP_PATH:-unicast}"
+RTSP_AUTH_ENABLED="${RTSP_AUTH_ENABLED:-0}"
+
+CAM_IP="$(ifconfig wlan0 2>/dev/null | grep 'inet addr:' | cut -d: -f2 | awk '{print $1}')"
+[ -z "$CAM_IP" ] && CAM_IP="$SERVER_ADDR"
+
+if [ "$RTSP_PORT" = "554" ]; then
+  PORT_STR=""
+else
+  PORT_STR=":$RTSP_PORT"
+fi
+
+if [ "$RTSP_AUTH_ENABLED" = "1" ] && [ -n "$RTSP_USER" ]; then
+  RTSP_URL_DISPLAY="rtsp://${RTSP_USER}:******@${CAM_IP}${PORT_STR}/${RTSP_PATH}"
+  RTSP_URL_COPY="rtsp://${RTSP_USER}:${RTSP_PASS}@${CAM_IP}${PORT_STR}/${RTSP_PATH}"
+  RTSP_AUTH_BADGE="<span class='badge badge-success'>Com Senha (${RTSP_USER})</span>"
+else
+  RTSP_URL_DISPLAY="rtsp://${CAM_IP}${PORT_STR}/${RTSP_PATH}"
+  RTSP_URL_COPY="$RTSP_URL_DISPLAY"
+  RTSP_AUTH_BADGE="<span class='badge badge-warn'>Sem Senha</span>"
+fi
+
+RTSP_PID=""
+if [ -x "$SCRIPT_DIR/20-rtsp-server" ]; then
+  RTSP_PID="$("$SCRIPT_DIR/20-rtsp-server" status 2>/dev/null)"
+else
+  rtsp_pids="$(pidof snx_rtsp_server_auth snx_rtsp_server 2>/dev/null | awk '{print $1}')"
+  [ -n "$rtsp_pids" ] && RTSP_PID="PID: $rtsp_pids"
+fi
+
+if [ -n "$RTSP_PID" ]; then
+  RTSP_STATUS_BADGE="<span class='badge badge-success'>ONLINE (${RTSP_PID})</span>"
+else
+  RTSP_STATUS_BADGE="<span class='badge badge-danger'>PARADO</span>"
+fi
+
+# Memory calculation
+MEM_TOTAL_KB="$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)"
+MEM_FREE_KB="$(awk '/^MemFree:/ {print $2}' /proc/meminfo)"
+MEM_BUF_KB="$(awk '/^Buffers:/ {print $2}' /proc/meminfo)"
+MEM_CACHE_KB="$(awk '/^Cached:/ {print $2}' /proc/meminfo)"
+MEM_AVAIL_KB=$((MEM_FREE_KB + MEM_BUF_KB + MEM_CACHE_KB))
+MEM_USED_KB=$((MEM_TOTAL_KB - MEM_AVAIL_KB))
+MEM_PCT=$((MEM_USED_KB * 100 / MEM_TOTAL_KB))
+MEM_TOTAL_MB=$((MEM_TOTAL_KB / 1024))
+MEM_USED_MB=$((MEM_USED_KB / 1024))
+
+# Wi-Fi info
+WIFI_SSID="$(iwconfig wlan0 2>/dev/null | grep 'ESSID:' | cut -d'"' -f2)"
+WIFI_QUAL="$(iwconfig wlan0 2>/dev/null | grep -o 'Link Quality=[0-9/]*' | cut -d'=' -f2)"
+WIFI_MAC="$(ifconfig wlan0 2>/dev/null | awk '/HWaddr/ {print $5}')"
+
+# System info
+UPTIME_RAW="$(uptime)"
+UPTIME_CLEAN="$(echo "$UPTIME_RAW" | sed 's/.*up \([^,]*\),.*/\1/')"
+LOAD_AVG="$(awk '{print $1", "$2", "$3}' /proc/loadavg)"
+FW_VER="$(cat /etc/os-release 2>/dev/null | grep '^VERSION=' | cut -d'=' -f2 | tr -d '\"')"
+[ -z "$FW_VER" ] && FW_VER="$(cat /etc/os-release 2>/dev/null | cut -d'=' -f2 | tr -d '\"')"
+[ -z "$FW_VER" ] && FW_VER="1.0 (3.0.3.56)"
+
+CUR_TZ="$(cat /etc/TZ 2>/dev/null)"
+[ -z "$CUR_TZ" ] && CUR_TZ="BRT3"
+
+CUR_HOST="$(cat /etc/hostname 2>/dev/null)"
+[ -z "$CUR_HOST" ] && CUR_HOST="$(hostname 2>/dev/null)"
+[ -z "$CUR_HOST" ] && CUR_HOST="iSmartCam"
+
+render_header "Painel Principal" "status"
+
+if [ -n "$MSG_OK" ]; then
+  echo "<div class='alert alert-success'>$(html_escape "$MSG_OK")</div>"
+fi
+if [ -n "$MSG_ERR" ]; then
+  echo "<div class='alert alert-danger'>$(html_escape "$MSG_ERR")</div>"
+fi
+
+cat << EOF
+<div class="grid">
+  <div class="card" style="margin-bottom:0;">
+    <div class="kpi-label">Streaming RTSP</div>
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:0.5rem;">
+      <div class="kpi-val">${RTSP_WIDTH}x${RTSP_HEIGHT}</div>
+      ${RTSP_STATUS_BADGE}
+    </div>
+    <div class="kpi-sub">Bitrate: <strong>${RTSP_BITRATE} kbps</strong> &bull; Auth: ${RTSP_AUTH_BADGE}</div>
+  </div>
+
+  <div class="card" style="margin-bottom:0;">
+    <div class="kpi-label">Memória RAM do Sistema</div>
+    <div style="display:flex;align-items:center;justify-content:space-between;">
+      <div class="kpi-val">${MEM_USED_MB} / ${MEM_TOTAL_MB} MB</div>
+      <span class="badge badge-muted">${MEM_PCT}% em uso</span>
+    </div>
+    <div class="progress"><div class="progress-bar" style="width:${MEM_PCT}%;"></div></div>
+    <div class="kpi-sub">Livre + Cache: $((MEM_AVAIL_KB / 1024)) MB</div>
+  </div>
+
+  <div class="card" style="margin-bottom:0;">
+    <div class="kpi-label">Conexão Wi-Fi</div>
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:0.4rem;">
+      <div class="kpi-val">$(html_escape "${WIFI_SSID:-Desconectado}")</div>
+      <span class="badge badge-success">${WIFI_QUAL:-OK}</span>
+    </div>
+    <div class="kpi-sub">IP: <code>${CAM_IP}</code> &bull; MAC: <code>${WIFI_MAC}</code></div>
+  </div>
+
+  <div class="card" style="margin-bottom:0;">
+    <div class="kpi-label">Uptime &amp; Carga CPU</div>
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:0.4rem;">
+      <div class="kpi-val">${UPTIME_CLEAN}</div>
+      <span class="badge badge-muted">FW ${FW_VER}</span>
+    </div>
+    <div class="kpi-sub">Load Avg: <code>${LOAD_AVG}</code></div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <div class="card-title">Endereço de Streaming RTSP</div>
+    <a href="/cgi-bin/camera" class="btn btn-sm">Configurar Vídeo &amp; Senha RTSP</a>
+  </div>
+  <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.75rem;">
+    <div>
+      <span style="color:var(--text-muted);font-size:0.85rem;margin-right:0.5rem;">URL do Stream:</span>
+      <span class="code-inline">$(html_escape "$RTSP_URL_DISPLAY")</span>
+    </div>
+    <div style="display:flex;gap:0.5rem;">
+      <button type="button" class="btn btn-secondary btn-sm" onclick="copyText('$(html_escape "$RTSP_URL_COPY")', this)">Copiar URL Completa</button>
+    </div>
+  </div>
+</div>
+
+<div class="grid-2">
+  <div class="card" style="margin-bottom:0;">
+    <div class="card-header">
+      <div class="card-title">Identificação e Horário</div>
+      <span class="badge badge-muted">$(date '+%d/%m/%Y %H:%M:%S')</span>
+    </div>
+    <form method="post" action="/cgi-bin/status">
+      <input type="hidden" name="csrf" value="${CSRF_TOKEN}">
+      <input type="hidden" name="form_action" value="set_sys">
+      <div class="form-row">
+        <div>
+          <label for="hostname">Nome do Dispositivo (Hostname)</label>
+          <input type="text" id="hostname" name="hostname" value="$(html_escape "$CUR_HOST")" required>
+        </div>
+        <div>
+          <label for="tz">Fuso Horário (POSIX TZ)</label>
+          <input type="text" id="tz" name="tz" value="$(html_escape "$CUR_TZ")" required>
+        </div>
+      </div>
+      <div style="display:flex;gap:0.6rem;flex-wrap:wrap;">
+        <button type="submit" class="btn btn-sm">Salvar Alterações</button>
+      </div>
+    </form>
+    <form method="post" action="/cgi-bin/status" style="margin-top:0.6rem;">
+      <input type="hidden" name="csrf" value="${CSRF_TOKEN}">
+      <input type="hidden" name="form_action" value="sync_ntp">
+      <button type="submit" class="btn btn-secondary btn-sm">Sincronizar Relógio via NTP Agora</button>
+    </form>
+  </div>
+
+  <div class="card" style="margin-bottom:0;">
+    <div class="card-header">
+      <div class="card-title">Modo de Operação &amp; Nuvem</div>
+      <span class="badge badge-success">Isolamento Local</span>
+    </div>
+    <form method="post" action="/cgi-bin/status">
+      <input type="hidden" name="csrf" value="${CSRF_TOKEN}">
+      <input type="hidden" name="form_action" value="apply_cfg">
+      <div class="form-group">
+        <label style="display:flex;align-items:center;gap:0.55rem;cursor:pointer;">
+          <input type="checkbox" name="hacks_enable" value="1" $([ "${HACKS_ENABLED:-1}" = "1" ] && echo "checked")>
+          <span>Manter scripts customizados ativos no boot (<code>HACKS_ENABLED</code>)</span>
+        </label>
+      </div>
+      <div class="form-group">
+        <label style="display:flex;align-items:center;gap:0.55rem;cursor:pointer;">
+          <input type="checkbox" name="disable_cloud" value="1" $([ "${DISABLE_CLOUD:-1}" = "1" ] && echo "checked")>
+          <span>Desativar totalmente os serviços de nuvem Xiaomi no boot (<code>DISABLE_CLOUD</code>)</span>
+        </label>
+      </div>
+      <div style="display:flex;gap:0.6rem;flex-wrap:wrap;margin-top:1rem;">
+        <button type="submit" class="btn btn-sm">Aplicar Configuração</button>
+        <a href="/cgi-bin/security" class="btn btn-secondary btn-sm">Auditoria &amp; Logs</a>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <div class="card-title">Armazenamento e Partições</div>
+    <span class="badge badge-muted">Kernel $(uname -r)</span>
+  </div>
+  <pre class="codebox">$(df -h)</pre>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <div class="card-title">Processos em Execução</div>
+  </div>
+  <pre class="codebox">$(ps)</pre>
+</div>
+EOF
+
+render_footer

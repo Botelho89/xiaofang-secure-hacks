@@ -1,0 +1,106 @@
+#!/bin/sh
+# ==============================================================================
+# 21-ir-control - Gerenciador do Filtro Mecânico IR-Cut e LEDs Infravermelhos
+# ==============================================================================
+PIDFILE="/var/run/ir-control.pid"
+CONF_FILE="/etc/camera.conf"
+
+[ -f "$CONF_FILE" ] && source "$CONF_FILE"
+IR_MODE="${IR_MODE:-auto}"
+
+init_gpio()
+{
+  gpio_aud write 1 1 0 2>/dev/null
+  gpio_aud write 0 2 1 2>/dev/null
+}
+
+set_day()
+{
+  stop >/dev/null 2>&1
+  init_gpio
+  gpio_ms1 -n 2 -m 1 -v 1 2>/dev/null
+  gpio_aud write 1 0 0 2>/dev/null
+  echo 0x40 > /proc/isp/filter/saturation 2>/dev/null
+}
+
+set_night()
+{
+  stop >/dev/null 2>&1
+  init_gpio
+  echo 0x0 > /proc/isp/filter/saturation 2>/dev/null
+  gpio_aud write 1 0 1 2>/dev/null
+  gpio_ms1 -n 2 -m 1 -v 0 2>/dev/null
+}
+
+status()
+{
+  pid="$(pidof fang-ir-control 2>/dev/null | awk '{print $1}')"
+  if [ -n "$pid" ]; then
+    echo "PID: $pid (Auto LDR)"
+    return 0
+  fi
+  if [ "$IR_MODE" = "day" ]; then
+    echo "Manual: Dia (Filtro ON, LEDs OFF)"
+    return 0
+  elif [ "$IR_MODE" = "night" ]; then
+    echo "Manual: Noite (Filtro OFF, LEDs ON)"
+    return 0
+  fi
+  return 1
+}
+
+start()
+{
+  if [ "$IR_MODE" = "day" ]; then
+    set_day
+  elif [ "$IR_MODE" = "night" ]; then
+    set_night
+  else
+    stop >/dev/null 2>&1
+    echo "Iniciando controle automático de IR via sensor LDR..."
+    if [ -x /usr/bin/fang-ir-control ]; then
+      /usr/bin/fang-ir-control </dev/null >/dev/null 2>&1 &
+      echo "$!" > "$PIDFILE"
+    fi
+  fi
+}
+
+stop()
+{
+  pid="$(cat "$PIDFILE" 2>/dev/null)"
+  if [ -n "$pid" ]; then
+    kill "$pid" 2>/dev/null
+    rm -f "$PIDFILE"
+  fi
+  killall fang-ir-control 2>/dev/null
+}
+
+case $1 in
+  start)
+    start
+    ;;
+  stop)
+    stop
+    ;;
+  status)
+    status
+    ;;
+  restart)
+    stop
+    start
+    ;;
+  set_day)
+    set_day
+    ;;
+  set_night)
+    set_night
+    ;;
+  *)
+    if status >/dev/null 2>&1; then
+      echo "IR control is running"
+    else
+      start
+    fi
+    ;;
+esac
+

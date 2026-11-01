@@ -2,8 +2,9 @@
 source ./func.cgi
 require_auth
 
-SCRIPT_HOME="/media/mmcblk0p2/data/etc/scripts"
-source "/media/mmcblk0p2/data/etc/profile" >/dev/null 2>&1
+SCRIPT_HOME="$SCRIPT_DIR"
+[ -f "/etc/profile" ] && source "/etc/profile" >/dev/null 2>&1
+[ -f "/media/mmcblk0p2/data/etc/profile" ] && source "/media/mmcblk0p2/data/etc/profile" >/dev/null 2>&1
 
 MSG_OK=""
 MSG_ERR=""
@@ -81,10 +82,10 @@ if [ -n "$VIEW_TITLE" ]; then
 EOF
 fi
 
-cat << 'EOF'
+cat << EOF
 <div class="card">
   <div class="card-header">
-    <div class="card-title">Serviços e Scripts de Inicialização (<code>/media/mmcblk0p2/data/etc/scripts</code>)</div>
+    <div class="card-title">Serviços e Scripts de Inicialização (<code>${SCRIPT_HOME}</code>)</div>
   </div>
   <div class="tbl-wrap">
     <table class="tbl">

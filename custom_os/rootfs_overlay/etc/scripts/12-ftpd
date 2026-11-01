@@ -1,0 +1,38 @@
+#!/bin/sh
+# ==============================================================================
+# 12-ftpd - Servidor FTP (Legado / Desativado por padrao por seguranca)
+# ==============================================================================
+PIDFILE="/var/run/ftpd.pid"
+
+status()
+{
+  pid="$(pidof tcpsvd ftpd 2>/dev/null | awk '{print $1}')"
+  if [ -n "$pid" ]; then
+    echo "PID: $pid"
+    return 0
+  fi
+  return 1
+}
+
+start()
+{
+  stop >/dev/null 2>&1
+  echo "Iniciando FTPd..."
+  tcpsvd -E 0.0.0.0 21 ftpd -w / </dev/null >/dev/null 2>&1 &
+  echo "$!" > "$PIDFILE"
+}
+
+stop()
+{
+  killall tcpsvd ftpd 2>/dev/null
+  rm -f "$PIDFILE" 2>/dev/null
+}
+
+case $1 in
+  start) start ;;
+  stop) stop ;;
+  status) status ;;
+  restart) stop; sleep 1; start ;;
+  *) if status >/dev/null 2>&1; then echo "FTP is running"; else start; fi ;;
+esac
+

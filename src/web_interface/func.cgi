@@ -1,6 +1,31 @@
 #!/bin/sh
 export PATH="/bin:/sbin:/usr/bin:/usr/sbin:/media/mmcblk0p2/data/bin:/media/mmcblk0p2/data/sbin:/media/mmcblk0p2/data/usr/bin:/media/mmcblk0p2/data/usr/sbin"
 
+# Auto-detect script and config paths with fallback support
+if [ -d "/etc/scripts" ]; then
+  SCRIPT_DIR="/etc/scripts"
+elif [ -d "/media/mmcblk0p2/data/etc/scripts" ]; then
+  SCRIPT_DIR="/media/mmcblk0p2/data/etc/scripts"
+else
+  SCRIPT_DIR="/etc/scripts"
+fi
+
+if [ -f "/etc/wpa_supplicant.conf" ]; then
+  WPA_CONF="/etc/wpa_supplicant.conf"
+elif [ -f "/media/mmcblk0p2/data/etc/wpa_supplicant.conf" ]; then
+  WPA_CONF="/media/mmcblk0p2/data/etc/wpa_supplicant.conf"
+else
+  WPA_CONF="/etc/wpa_supplicant.conf"
+fi
+
+if [ -f "/etc/camera.conf" ]; then
+  CAMERA_CONF="/etc/camera.conf"
+elif [ -f "/media/mmcblk0p2/data/etc/camera.conf" ]; then
+  CAMERA_CONF="/media/mmcblk0p2/data/etc/camera.conf"
+else
+  CAMERA_CONF="/etc/camera.conf"
+fi
+
 WEB_AUTH_FILE="/etc/fang_web.conf"
 SESSION_DIR="/var/run/fang_sessions"
 mkdir -p "$SESSION_DIR" 2>/dev/null

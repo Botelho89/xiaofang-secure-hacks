@@ -7,8 +7,8 @@
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-P1_SRC="$SCRIPT_DIR/sdcard/partition1_vfat"
-P2_SRC="$SCRIPT_DIR/sdcard/partition2_ext2"
+BOOT_SRC="$SCRIPT_DIR/custom_os/boot"
+OVERLAY_SRC="$SCRIPT_DIR/custom_os/rootfs_overlay"
 
 if [ "$(id -u)" -ne 0 ]; then
   echo "[-] Este script precisa ser executado como root (sudo)."
@@ -64,12 +64,12 @@ echo "[+] Limpando tabela de partições antiga..."
 wipefs -a "$TARGET_DEV" 2>/dev/null || dd if=/dev/zero of="$TARGET_DEV" bs=1M count=10 status=none
 
 echo "[+] Criando nova tabela de partições MBR..."
-# Partição 1: 512MB FAT32 (Boot / Firmware / Bootstrap / Web)
-# Partição 2: Restante do cartão em ext2 (Data / Binários / Scripts)
+# Partição 1: 256MB FAT32 (Boot / Firmware / Gatilho Seguro)
+# Partição 2: Restante do cartão em ext2 (Novo SO / Rootfs Overlay)
 parted -s "$TARGET_DEV" mklabel msdos
-parted -s "$TARGET_DEV" mkpart primary fat32 1MiB 513MiB
+parted -s "$TARGET_DEV" mkpart primary fat32 1MiB 257MiB
 parted -s "$TARGET_DEV" set 1 lba on
-parted -s "$TARGET_DEV" mkpart primary ext2 513MiB 100%
+parted -s "$TARGET_DEV" mkpart primary ext2 257MiB 100%
 
 sleep 2
 partprobe "$TARGET_DEV" 2>/dev/null || true
@@ -93,7 +93,7 @@ echo "[+] Formatando Partição 1 (FAT32) -> $P1_DEV..."
 mkfs.vfat -F 32 -n "FANG_BOOT" "$P1_DEV"
 
 echo "[+] Formatando Partição 2 (ext2) -> $P2_DEV..."
-mkfs.ext2 -F -L "FANG_DATA" -m 1 "$P2_DEV"
+mkfs.ext2 -F -L "FANG_ROOTFS" -m 1 "$P2_DEV"
 
 MNT_P1="$(mktemp -d /tmp/fang_p1.XXXXXX)"
 MNT_P2="$(mktemp -d /tmp/fang_p2.XXXXXX)"
@@ -111,25 +111,37 @@ echo "[+] Montando partições temporariamente..."
 mount "$P1_DEV" "$MNT_P1"
 mount "$P2_DEV" "$MNT_P2"
 
-echo "[+] Copiando arquivos da Partição 1 (Boot / Web / Firmware)..."
-if [ -d "$P1_SRC" ]; then
-  cp -a "$P1_SRC"/* "$MNT_P1"/
-else
-  echo "[-] Alerta: Diretório $P1_SRC não encontrado!"
+echo "[+] Copiando arquivos da Partição 1 (Boot / Gatilho de Inicialização)..."
+if [ -d "$BOOT_SRC" ]; then
+  cp -a "$BOOT_SRC/snx_autorun.sh" "$MNT_P1"/
+fi
+touch "$MNT_P1/ENABLE_CUSTOM_BOOT" "$MNT_P1/ENABLE_TEST_BOOT"
+
+echo "[+] Instalando script de transição (pivot_boot) na Partição 2..."
+if [ -f "$BOOT_SRC/pivot_boot.sh" ]; then
+  cp -a "$BOOT_SRC/pivot_boot.sh" "$MNT_P2/pivot_boot.sh"
+  chmod 755 "$MNT_P2/pivot_boot.sh"
 fi
 
-echo "[+] Copiando arquivos da Partição 2 (Data / Binários / Scripts)..."
-if [ -d "$P2_SRC" ]; then
-  cp -a "$P2_SRC"/* "$MNT_P2"/
-else
-  echo "[-] Alerta: Diretório $P2_SRC não encontrado!"
+echo "[+] Criando diretórios padrão de sistema (proc, sys, dev, tmp, etc.)..."
+mkdir -p "$MNT_P2"/proc "$MNT_P2"/sys "$MNT_P2"/dev "$MNT_P2"/tmp "$MNT_P2"/var/log "$MNT_P2"/var/run "$MNT_P2"/var/lock "$MNT_P2"/root "$MNT_P2"/mnt "$MNT_P2"/rom
+chmod 1777 "$MNT_P2"/tmp
+
+echo "[+] Copiando arquivos base do XiaoFang Secure OS (RootFS Overlay)..."
+if [ -d "$OVERLAY_SRC" ]; then
+  cp -a "$OVERLAY_SRC"/* "$MNT_P2"/
 fi
 
-echo "[+] Ajustando permissões essenciais..."
-chmod -R 755 "$MNT_P1"/bootstrap 2>/dev/null || true
-chmod 755 "$MNT_P1"/snx_autorun.sh 2>/dev/null || true
-chmod -R 755 "$MNT_P2"/data/bin "$MNT_P2"/data/sbin "$MNT_P2"/data/usr "$MNT_P2"/data/etc/scripts 2>/dev/null || true
-[ -f "$MNT_P2"/data/etc/wpa_supplicant.conf ] && chmod 600 "$MNT_P2"/data/etc/wpa_supplicant.conf
+# Cria compatibilidade para caminhos legados (/media/mmcblk0p2/data/...)
+mkdir -p "$MNT_P2/media/mmcblk0p2" 2>/dev/null || true
+ln -sf / "$MNT_P2/media/mmcblk0p2/data" 2>/dev/null || true
+
+echo "[+] Ajustando permissões essenciais de execução e segurança..."
+chmod 755 "$MNT_P1/snx_autorun.sh" 2>/dev/null || true
+chmod -R 755 "$MNT_P2"/bin "$MNT_P2"/sbin "$MNT_P2"/usr/bin "$MNT_P2"/usr/share/udhcpc "$MNT_P2"/www "$MNT_P2"/etc/scripts
+chmod 644 "$MNT_P2"/etc/scripts/10-telnetd "$MNT_P2"/etc/scripts/12-ftpd 2>/dev/null || true
+chmod 755 "$MNT_P2"/etc/init.d/rcS "$MNT_P2"/pivot_boot.sh
+chmod 600 "$MNT_P2"/etc/shadow "$MNT_P2"/etc/wpa_supplicant.conf "$MNT_P2"/etc/camera.conf "$MNT_P2"/etc/fang_web.conf 2>/dev/null || true
 
 echo "[+] Sincronizando dados com o cartão microSD (isso pode levar alguns segundos)..."
 sync
@@ -139,7 +151,7 @@ echo "          [SUCESSO] Cartão microSD preparado com sucesso!         "
 echo "=================================================================="
 echo "Próximos passos:"
 echo "1. Se quiser configurar o Wi-Fi antes de ligar a câmera:"
-echo "   Edite o arquivo: $P2_DEV montado -> data/etc/wpa_supplicant.conf"
+echo "   Edite o arquivo: $P2_DEV montado -> etc/wpa_supplicant.conf"
 echo "   (ou configure pela aba 'Rede Wi-Fi' no painel web da câmera)."
 echo "2. Ejete o cartão com segurança."
 echo "3. Insira na Xiaomi XiaoFang e ligue na tomada."

@@ -1,0 +1,39 @@
+#!/bin/sh
+# ==============================================================================
+# 10-telnetd - Servidor Telnet (Legado / Desativado por padrao por seguranca)
+# ==============================================================================
+PIDFILE="/var/run/telnetd.pid"
+
+status()
+{
+  pid="$(pidof telnetd 2>/dev/null | awk '{print $1}')"
+  if [ -n "$pid" ]; then
+    echo "PID: $pid"
+    return 0
+  fi
+  return 1
+}
+
+start()
+{
+  stop >/dev/null 2>&1
+  echo "Iniciando telnetd na porta 2323..."
+  telnetd -p 2323 &
+  sleep 1
+  pidof telnetd > "$PIDFILE"
+}
+
+stop()
+{
+  killall telnetd 2>/dev/null
+  rm -f "$PIDFILE" 2>/dev/null
+}
+
+case $1 in
+  start) start ;;
+  stop) stop ;;
+  status) status ;;
+  restart) stop; sleep 1; start ;;
+  *) if status >/dev/null 2>&1; then echo "Telnet is running"; else start; fi ;;
+esac
+

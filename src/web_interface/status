@@ -15,6 +15,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         clean_host="$(printf '%s' "$F_hostname" | sed 's/[^a-zA-Z0-9._-]//g')"
         if [ -n "$clean_tz" ]; then
           echo "$clean_tz" > /etc/TZ
+          export TZ="$clean_tz"
         fi
         if [ -n "$clean_host" ]; then
           echo "$clean_host" > /etc/hostname
@@ -23,7 +24,12 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         MSG_OK="Configurações de fuso horário e hostname salvas com sucesso."
         ;;
       sync_ntp)
-        ntpd -q -n -p time.google.com >/dev/null 2>&1 &
+        if [ -x "$SCRIPT_DIR/02-ntpd" ]; then
+          "$SCRIPT_DIR/02-ntpd" restart >/dev/null 2>&1 &
+        else
+          killall ntpd 2>/dev/null
+          ntpd -p pool.ntp.org -p time.google.com -p a.st1.ntp.br -p b.st1.ntp.br &
+        fi
         MSG_OK="Sincronização de horário via NTP iniciada em segundo plano."
         ;;
       apply_cfg)
@@ -34,16 +40,14 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         if [ -f /etc/fang_hacks.cfg ]; then
           sed -i "s/^HACKS_ENABLED=.*/HACKS_ENABLED=$h_en/; s/^DISABLE_CLOUD=.*/DISABLE_CLOUD=$c_dis/" /etc/fang_hacks.cfg
         fi
-        if [ -f /media/mmcblk0p1/bootstrap/fang_hacks.cfg ]; then
-          sed -i "s/^HACKS_ENABLED=.*/HACKS_ENABLED=$h_en/; s/^DISABLE_CLOUD=.*/DISABLE_CLOUD=$c_dis/" /media/mmcblk0p1/bootstrap/fang_hacks.cfg
-        fi
-        MSG_OK="Parâmetros de inicialização salvos em /etc/fang_hacks.cfg e no cartão SD."
+        MSG_OK="Parâmetros de inicialização salvos em /etc/fang_hacks.cfg."
         ;;
     esac
   fi
 fi
 
 [ -f /etc/fang_hacks.cfg ] && source /etc/fang_hacks.cfg
+[ -f "$CAMERA_CONF" ] && source "$CAMERA_CONF"
 [ -f /etc/camera.conf ] && source /etc/camera.conf
 
 RTSP_WIDTH="${RTSP_WIDTH:-1920}"
@@ -72,7 +76,14 @@ else
   RTSP_AUTH_BADGE="<span class='badge badge-warn'>Sem Senha</span>"
 fi
 
-RTSP_PID="$(/media/mmcblk0p2/data/etc/scripts/20-rtsp-server status 2>/dev/null)"
+RTSP_PID=""
+if [ -x "$SCRIPT_DIR/20-rtsp-server" ]; then
+  RTSP_PID="$("$SCRIPT_DIR/20-rtsp-server" status 2>/dev/null)"
+else
+  rtsp_pids="$(pidof snx_rtsp_server_auth snx_rtsp_server 2>/dev/null | awk '{print $1}')"
+  [ -n "$rtsp_pids" ] && RTSP_PID="PID: $rtsp_pids"
+fi
+
 if [ -n "$RTSP_PID" ]; then
   RTSP_STATUS_BADGE="<span class='badge badge-success'>ONLINE (${RTSP_PID})</span>"
 else
@@ -99,9 +110,16 @@ WIFI_MAC="$(ifconfig wlan0 2>/dev/null | awk '/HWaddr/ {print $5}')"
 UPTIME_RAW="$(uptime)"
 UPTIME_CLEAN="$(echo "$UPTIME_RAW" | sed 's/.*up \([^,]*\),.*/\1/')"
 LOAD_AVG="$(awk '{print $1", "$2", "$3}' /proc/loadavg)"
-FW_VER="$(cat /etc/os-release 2>/dev/null | cut -d'=' -f2)"
+FW_VER="$(cat /etc/os-release 2>/dev/null | grep '^VERSION=' | cut -d'=' -f2 | tr -d '\"')"
+[ -z "$FW_VER" ] && FW_VER="$(cat /etc/os-release 2>/dev/null | cut -d'=' -f2 | tr -d '\"')"
+[ -z "$FW_VER" ] && FW_VER="1.0 (3.0.3.56)"
+
 CUR_TZ="$(cat /etc/TZ 2>/dev/null)"
+[ -z "$CUR_TZ" ] && CUR_TZ="BRT3"
+
 CUR_HOST="$(cat /etc/hostname 2>/dev/null)"
+[ -z "$CUR_HOST" ] && CUR_HOST="$(hostname 2>/dev/null)"
+[ -z "$CUR_HOST" ] && CUR_HOST="iSmartCam"
 
 render_header "Painel Principal" "status"
 

@@ -1,0 +1,40 @@
+#!/bin/sh
+# ==============================================================================
+# 00-stop-cloud - Neutralização de Daemons e Telemetria Xiaomi
+# ==============================================================================
+
+status()
+{
+  if ps | grep -E "iSC3S|iCamera|miio_client|test_UP" | grep -v grep >/dev/null 2>&1; then
+    echo "Ativo (Bloqueio necessário)"
+    return 1
+  fi
+  echo "Inativo (Zero Cloud)"
+  return 0
+}
+
+start()
+{
+  echo "Encerrando daemons proprietários da Xiaomi..."
+  killall -9 iSC3S iCamera miio_client test_UP 2>/dev/null
+  modprobe -rf snx_wdt 2>/dev/null || true
+}
+
+stop()
+{
+  # Não permitimos iniciar daemons da nuvem
+  echo "Serviços da nuvem Xiaomi mantidos desativados."
+}
+
+case $1 in
+  start|restart)
+    start
+    ;;
+  stop)
+    stop
+    ;;
+  status)
+    status
+    ;;
+esac
+

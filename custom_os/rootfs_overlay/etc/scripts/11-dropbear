@@ -1,0 +1,51 @@
+#!/bin/sh
+# ==============================================================================
+# 11-dropbear - Servidor SSH / SCP Seguro
+# ==============================================================================
+
+status()
+{
+  pid="$(pidof dropbear 2>/dev/null | awk '{print $1}')"
+  if [ -n "$pid" ]; then
+    echo "PID: $pid"
+    return 0
+  fi
+  return 1
+}
+
+start()
+{
+  stop >/dev/null 2>&1
+  mkdir -p /etc/dropbear
+  echo "Iniciando servidor SSH Dropbear na porta 22..."
+  dropbear -R -B -p 22
+}
+
+stop()
+{
+  killall dropbear 2>/dev/null
+}
+
+case $1 in
+  start)
+    start
+    ;;
+  stop)
+    stop
+    ;;
+  status)
+    status
+    ;;
+  restart)
+    stop
+    start
+    ;;
+  *)
+    if status >/dev/null 2>&1; then
+      echo "Dropbear is running"
+    else
+      start
+    fi
+    ;;
+esac
+

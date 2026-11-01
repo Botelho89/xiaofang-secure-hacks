@@ -179,8 +179,51 @@ int snx98600_record_audio_start(struct sonix_audio *audio)
 
 	/* Ensure hardware microphone is unmuted and volume is initialized */
 	snx_audio_mic_vol_set_mute(0, 0);
-	if (snx_audio_mic_vol_get(0, &cur_vol) == 0 && cur_vol == 0) {
-		snx_audio_mic_vol_set(0, 18);
+	snx_audio_mic_vol_set(0, 20);
+
+	/* Configure ALSA hardware controls for crystal clear acoustic pickup */
+	{
+		snd_ctl_t *ctl = NULL;
+		if (snd_ctl_open(&ctl, "hw:0", 0) >= 0) {
+			snd_ctl_elem_id_t *id;
+			snd_ctl_elem_value_t *val;
+			snd_ctl_elem_id_alloca(&id);
+			snd_ctl_elem_value_alloca(&val);
+
+			// 1. SIG Capture Boost (+30 dB)
+			snd_ctl_elem_id_set_interface(id, SND_CTL_ELEM_IFACE_MIXER);
+			snd_ctl_elem_id_set_name(id, "SIG Capture Boost");
+			snd_ctl_elem_value_set_id(val, id);
+			snd_ctl_elem_value_set_enumerated(val, 0, 3);
+			snd_ctl_elem_write(ctl, val);
+
+			// 2. SIG Capture PGA (+28.5 dB)
+			snd_ctl_elem_id_set_name(id, "SIG Capture PGA");
+			snd_ctl_elem_value_set_id(val, id);
+			snd_ctl_elem_value_set_enumerated(val, 0, 28);
+			snd_ctl_elem_write(ctl, val);
+
+			// 3. PCM Capture Channel0 Gain (max 20)
+			snd_ctl_elem_id_set_name(id, "PCM Capture Channel0 Gain");
+			snd_ctl_elem_value_set_id(val, id);
+			snd_ctl_elem_value_set_integer(val, 0, 20);
+			snd_ctl_elem_write(ctl, val);
+
+			// 4. PCM Capture Channel0 Gain-Switch (ON)
+			snd_ctl_elem_id_set_name(id, "PCM Capture Channel0 Gain-Switch");
+			snd_ctl_elem_value_set_id(val, id);
+			snd_ctl_elem_value_set_boolean(val, 0, 1);
+			snd_ctl_elem_write(ctl, val);
+
+			// 5. PCM Capture Channel0 Mute-Switch (OFF)
+			snd_ctl_elem_id_set_name(id, "PCM Capture Channel0 Mute-Switch");
+			snd_ctl_elem_value_set_id(val, id);
+			snd_ctl_elem_value_set_boolean(val, 0, 0);
+			snd_ctl_elem_write(ctl, val);
+
+			snd_ctl_close(ctl);
+			__ERR_MSG("Hardware microphone gain optimized (+30dB Boost, +28.5dB PGA, Gain=20)\n");
+		}
 	}
 
 	pthread_mutex_lock(&thread_lock);

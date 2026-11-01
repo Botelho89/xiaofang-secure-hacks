@@ -37,11 +37,11 @@ EOF
         fi
         ;;
       harden_now)
-        /media/mmcblk0p2/data/etc/scripts/12-ftpd stop >/dev/null 2>&1
-        /media/mmcblk0p2/data/etc/scripts/10-telnetd stop >/dev/null 2>&1
-        chmod a-x /media/mmcblk0p2/data/etc/scripts/12-ftpd 2>/dev/null
-        chmod a-x /media/mmcblk0p2/data/etc/scripts/10-telnetd 2>/dev/null
-        chmod 600 /media/mmcblk0p2/data/etc/wpa_supplicant.conf 2>/dev/null
+        [ -x "$SCRIPT_DIR/12-ftpd" ] && "$SCRIPT_DIR/12-ftpd" stop >/dev/null 2>&1
+        [ -x "$SCRIPT_DIR/10-telnetd" ] && "$SCRIPT_DIR/10-telnetd" stop >/dev/null 2>&1
+        chmod a-x "$SCRIPT_DIR/12-ftpd" "$SCRIPT_DIR/10-telnetd" 2>/dev/null
+        chmod 600 "$WPA_CONF" 2>/dev/null
+        chmod 600 "$CAMERA_CONF" 2>/dev/null
         chmod 600 /etc/camera.conf 2>/dev/null
         chmod 600 /etc/fang_web.conf 2>/dev/null
         killall tcpsvd ftpd telnetd 2>/dev/null
@@ -67,12 +67,13 @@ EOF
 fi
 
 [ -f /etc/fang_hacks.cfg ] && source /etc/fang_hacks.cfg
+[ -f "$CAMERA_CONF" ] && source "$CAMERA_CONF"
 [ -f /etc/camera.conf ] && source /etc/camera.conf
 
 FTP_RUN="$(pidof tcpsvd ftpd 2>/dev/null)"
 TELNET_RUN="$(pidof telnetd 2>/dev/null)"
-FTP_EXEC=0; [ -x /media/mmcblk0p2/data/etc/scripts/12-ftpd ] && FTP_EXEC=1
-TEL_EXEC=0; [ -x /media/mmcblk0p2/data/etc/scripts/10-telnetd ] && TEL_EXEC=1
+FTP_EXEC=0; [ -x "$SCRIPT_DIR/12-ftpd" ] && FTP_EXEC=1
+TEL_EXEC=0; [ -x "$SCRIPT_DIR/10-telnetd" ] && TEL_EXEC=1
 
 render_header "Segurança & Sistema" "security"
 

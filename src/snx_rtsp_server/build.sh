@@ -38,8 +38,8 @@ if [ -f "$SYSROOT_TYPESIZES" ] && grep -q "__TIME_T_TYPE.*__S64_TYPE" "$SYSROOT_
     sed -i 's/#define __SUSECONDS_T_TYPE\t__S64_TYPE/#define __SUSECONDS_T_TYPE\t__SLONGWORD_TYPE/' "$SYSROOT_TYPESIZES"
 fi
 
-# Bibliotecas de hardware Sonix extraídas da partição 2
-RTSP_LIB_DIR="$PROJECT_ROOT/sdcard/partition2_ext2/data/usr/lib/rtsp_lib"
+# Bibliotecas de hardware Sonix do rootfs customizado
+RTSP_LIB_DIR="$PROJECT_ROOT/custom_os/rootfs_overlay/usr/lib"
 if [ ! -d "$RTSP_LIB_DIR" ]; then
     echo "[-] Erro: Diretório de bibliotecas da Sonix não encontrado em $RTSP_LIB_DIR"
     exit 1
@@ -172,5 +172,5 @@ echo "[i] Dependências dinâmicas no destino:"
 $CROSS_COMPILE"readelf" -d "$OUTPUT_BIN" | grep NEEDED
 echo ""
 echo "[i] Para testar na câmera:"
-echo "    scp $OUTPUT_BIN root@192.168.0.201:/tmp/snx_rtsp_server_teste"
-echo "    ssh root@192.168.0.201 /tmp/snx_rtsp_server_teste --help"
+echo "    scp $OUTPUT_BIN root@<IP_DA_CAMERA>:/tmp/snx_rtsp_server_teste"
+echo "    ssh root@<IP_DA_CAMERA> /tmp/snx_rtsp_server_teste --help"

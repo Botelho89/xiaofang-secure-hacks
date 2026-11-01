@@ -66,7 +66,7 @@ Certifique-se de que o toolchain está em `/tmp/toolchain_arm/armv5-eabi--uclibc
 
 Para compilar tudo:
 ```bash
-cd ~/Downloads/xiaofang-secure-hacks/src/snx_rtsp_server
+cd src/snx_rtsp_server
 ./build.sh
 ```
 Ou simplesmente:
@@ -86,19 +86,18 @@ make clean
 Copie o binário compilado para a pasta temporária da câmera:
 
 ```bash
-scp build/snx_rtsp_server root@192.168.0.201:/tmp/snx_rtsp_server_teste
+scp build/snx_rtsp_server root@<IP_DA_CAMERA>:/tmp/snx_rtsp_server_teste
 ```
 
 Conecte via SSH e execute para verificar as opções ou iniciar o streaming:
 
 ```bash
-ssh root@192.168.0.201
+ssh root@<IP_DA_CAMERA>
 
 # Verificar banner de ajuda e opções:
 /tmp/snx_rtsp_server_teste --help
 
 # Iniciar o servidor com autenticação Digest (-A usuario:senha) e Áudio ALaw (-a):
-LD_LIBRARY_PATH=/media/mmcblk0p2/data/usr/lib/rtsp_lib \
 /tmp/snx_rtsp_server_teste -W 1920 -H 1080 -Q 15 -b 2048 -F 25 -P 8554 -u live -a -A admin:ismart12
 ```
 
@@ -106,10 +105,10 @@ No computador (Linux / Windows), teste o stream de vídeo e áudio via FFmpeg:
 
 ```bash
 # Capturar 5 segundos de vídeo 1080p + áudio sincronizado:
-ffmpeg -rtsp_transport tcp -i rtsp://admin:ismart12@192.168.0.201:8554/live -t 5 -c copy /tmp/test_av.mkv -y
+ffmpeg -rtsp_transport tcp -i rtsp://admin:ismart12@<IP_DA_CAMERA>:8554/live -t 5 -c copy /tmp/test_av.mkv -y
 
 # Visualizar em tempo real com ffplay:
-ffplay -rtsp_transport tcp rtsp://admin:ismart12@192.168.0.201:8554/live
+ffplay -rtsp_transport tcp rtsp://admin:ismart12@<IP_DA_CAMERA>:8554/live
 ```
 
 ---

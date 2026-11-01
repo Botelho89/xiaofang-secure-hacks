@@ -1,0 +1,130 @@
+#!/bin/sh
+# ==============================================================================
+# XiaoFang Secure OS - Master Init Script (/etc/init.d/rcS)
+# ==============================================================================
+
+echo "=========================================================="
+echo " Starting XiaoFang Secure OS (Sonix SN98600 ARM926EJ-S)..."
+echo "=========================================================="
+
+# 1. Mount virtual and temporary filesystems
+mount -t proc none /proc 2>/dev/null
+mount -t sysfs none /sys 2>/dev/null
+mount -t tmpfs -o size=16M,mode=0755 tmpfs /tmp 2>/dev/null
+mkdir -p /dev/pts /var/run /var/log /var/lock /usr/sbin
+mount -t devpts devpts /dev/pts 2>/dev/null
+
+# 2. Ensure all BusyBox symlinks (top, head, which, etc.) are installed
+busybox --install -s /bin 2>/dev/null || true
+busybox --install -s /usr/bin 2>/dev/null || true
+busybox --install -s /sbin 2>/dev/null || true
+busybox --install -s /usr/sbin 2>/dev/null || true
+
+# 3. Configure System Hostname and Timezone (POSIX TZ)
+if [ -f /etc/hostname ]; then
+    hostname -F /etc/hostname 2>/dev/null || hostname "$(cat /etc/hostname 2>/dev/null)"
+else
+    hostname iSmartCam
+    echo "iSmartCam" > /etc/hostname
+fi
+
+if [ -f /etc/TZ ]; then
+    export TZ="$(cat /etc/TZ 2>/dev/null)"
+else
+    echo "BRT3" > /etc/TZ
+    export TZ="BRT3"
+fi
+
+# 4. Load Sonix Hardware Kernel Modules (Preserving ISP and H.264 Acceleration)
+echo "[+] Carregando modulos de hardware do chip Sonix..."
+MODULES_DIR="/lib/modules/2.6.35.12/kernel/drivers"
+
+insmod $MODULES_DIR/snx_gpio.ko 2>/dev/null
+insmod $MODULES_DIR/snx_nvram.ko 2>/dev/null
+
+# Power on the SmartSens SC2135 image sensor
+if [ -x /usr/bin/gpio_ms1 ]; then
+    /usr/bin/gpio_ms1 -n 6 -m 1 -v 1
+fi
+
+# Load ISP (Image Signal Processor) and Video Codec (H.264 Encoder)
+insmod $MODULES_DIR/snx_isp.ko sensor=sc2135 2>/dev/null
+insmod $MODULES_DIR/snx_vb2.ko 2>/dev/null
+insmod $MODULES_DIR/snx_vc.ko snx_vb2=1 snx_percent=0 2>/dev/null
+
+# Load Audio Drivers
+insmod $MODULES_DIR/snx_aud_core.ko 2>/dev/null
+insmod $MODULES_DIR/snx_aud_sigma.ko 2>/dev/null
+insmod $MODULES_DIR/snx_aud_r2r.ko 2>/dev/null
+
+# Initialize Hardware Microphone Gain and Unmute (+30dB Boost, +28.5dB PGA, Gain=20)
+if [ -x /usr/bin/audio_diag ]; then
+    /usr/bin/audio_diag --set-ctl "SIG Capture Boost" 3 \
+                        --set-ctl "SIG Capture PGA" 28 \
+                        --set-ctl "PCM Capture Channel0 Gain" 20 \
+                        --set-ctl "PCM Capture Channel0 Gain-Switch" 1 \
+                        --unmute >/dev/null 2>&1
+fi
+
+# Load Wi-Fi Driver (Realtek 8188eu)
+insmod $MODULES_DIR/8188eu.ko 2>/dev/null
+
+# 5. Configure Network (Wi-Fi + DHCP)
+echo "[+] Inicializando interface de rede Wi-Fi..."
+ifconfig lo up
+
+# Ensure clean network state
+killall -9 wpa_supplicant udhcpc 2>/dev/null || true
+sleep 1
+
+if [ -f /etc/wpa_supplicant.conf ]; then
+    wpa_supplicant -B -i wlan0 -c /etc/wpa_supplicant.conf
+    udhcpc -i wlan0 -b -p /var/run/udhcpc.pid -s /usr/share/udhcpc/default.script
+fi
+
+# 6. Start NTP Time Synchronization (Immediate clock adjustment)
+echo "[+] Sincronizando relogio via NTP..."
+if [ -x /etc/scripts/02-ntpd ]; then
+    /etc/scripts/02-ntpd start &
+else
+    ntpd -p pool.ntp.org -p time.google.com -p a.st1.ntp.br -p b.st1.ntp.br &
+fi
+
+# 7. Start Secure SSH Server (Dropbear)
+echo "[+] Iniciando servidor SSH (Dropbear)..."
+if [ -x /etc/scripts/11-dropbear ]; then
+    /etc/scripts/11-dropbear start
+else
+    mkdir -p /etc/dropbear
+    dropbear -R -B -p 22
+fi
+
+# 8. Start Web Interface (BusyBox httpd)
+echo "[+] Iniciando servidor Web seguro (httpd)..."
+killall -9 boa 2>/dev/null || true
+if [ -d /www ]; then
+    busybox httpd -p 80 -h /www
+fi
+
+# 9. Start Hardware-Accelerated RTSP Streaming Server (Video Full HD + Audio PCM A-Law)
+echo "[+] Iniciando servidor RTSP..."
+if [ -x /etc/scripts/20-rtsp-server ]; then
+    /etc/scripts/20-rtsp-server start &
+else
+    LD_LIBRARY_PATH=/usr/lib /usr/bin/snx_rtsp_server_auth \
+        -W 1920 -H 1080 -Q 15 -b 2048 -F 30 -P 554 -u unicast -a \
+        -A admin:ismart12 >/dev/null 2>&1 &
+fi
+
+# 10. Start Night-Vision LDR & IR-Cut Automation Loop
+if [ -x /etc/scripts/21-ir-control ]; then
+    echo "[+] Iniciando controle automatico de visao noturna (IR-Cut)..."
+    /etc/scripts/21-ir-control start &
+elif [ -x /usr/bin/fang-ir-control ]; then
+    echo "[+] Iniciando controle automatico de visao noturna (IR-Cut)..."
+    /usr/bin/fang-ir-control >/dev/null 2>&1 &
+fi
+
+echo "=========================================================="
+echo " XiaoFang Secure OS inicializado com sucesso!"
+echo "=========================================================="

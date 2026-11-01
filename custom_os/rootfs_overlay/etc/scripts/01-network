@@ -1,0 +1,60 @@
+#!/bin/sh
+# ==============================================================================
+# 01-network - Gerenciador de Rede Wi-Fi (Cliente e AP)
+# ==============================================================================
+
+PIDFILE="/var/run/wpa_supplicant.pid"
+CONF_FILE="/etc/wpa_supplicant.conf"
+[ ! -f "$CONF_FILE" ] && CONF_FILE="/media/mmcblk0p2/data/etc/wpa_supplicant.conf"
+
+status()
+{
+  pid="$(pidof wpa_supplicant 2>/dev/null | awk '{print $1}')"
+  if [ -n "$pid" ]; then
+    echo "PID: $pid"
+    return 0
+  fi
+  return 1
+}
+
+start()
+{
+  echo "Reiniciando conexao de rede Wi-Fi..."
+  killall -9 wpa_supplicant udhcpc 2>/dev/null
+  sleep 1
+  if [ -f "$CONF_FILE" ]; then
+    wpa_supplicant -B -i wlan0 -c "$CONF_FILE" -P "$PIDFILE"
+    udhcpc -i wlan0 -b -p /var/run/udhcpc.pid -s /usr/share/udhcpc/default.script
+  fi
+}
+
+stop()
+{
+  killall -9 wpa_supplicant udhcpc 2>/dev/null
+  rm -f "$PIDFILE" /var/run/udhcpc.pid 2>/dev/null
+}
+
+case $1 in
+  start)
+    start
+    ;;
+  stop)
+    stop
+    ;;
+  status)
+    status
+    ;;
+  restart)
+    stop
+    sleep 1
+    start
+    ;;
+  *)
+    if status >/dev/null 2>&1; then
+      echo "Network is running"
+    else
+      start
+    fi
+    ;;
+esac
+

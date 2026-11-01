@@ -6,8 +6,8 @@ camera:
     name: "XiaoFang Câmera"
     # Se o stream RTSP estiver sem autenticação:
     still_image_url: ""
-    stream_source: "rtsp://192.168.0.201:554/unicast"
+    stream_source: "rtsp://<IP_DA_CAMERA>:554/unicast"
     # Se você ativou usuário e senha no painel Web da câmera (aba Câmera & RTSP):
-    # stream_source: "rtsp://admin:sua_senha@192.168.0.201:554/unicast"
+    # stream_source: "rtsp://admin:sua_senha@<IP_DA_CAMERA>:554/unicast"
     rtsp_transport: tcp
     verify_ssl: false

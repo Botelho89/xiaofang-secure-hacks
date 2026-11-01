@@ -2,6 +2,7 @@
 source ./func.cgi
 require_auth
 
+[ -f "$CAMERA_CONF" ] && source "$CAMERA_CONF"
 [ -f /etc/camera.conf ] && source /etc/camera.conf
 
 MSG_OK=""
@@ -9,7 +10,7 @@ MSG_ERR=""
 
 save_camera_conf()
 {
-  cat << EOF > /etc/camera.conf
+  cat << EOF > "$CAMERA_CONF"
 RTSP_WIDTH="${RTSP_WIDTH:-1920}"
 RTSP_HEIGHT="${RTSP_HEIGHT:-1080}"
 RTSP_BITRATE="${RTSP_BITRATE:-2048}"
@@ -32,7 +33,11 @@ ISP_OSD="${ISP_OSD:-0x0}"
 ISP_OSD_TXT="${ISP_OSD_TXT:-XiaoFang}"
 IR_MODE="${IR_MODE:-auto}"
 EOF
-  chmod 600 /etc/camera.conf
+  chmod 600 "$CAMERA_CONF"
+  if [ "$CAMERA_CONF" != "/etc/camera.conf" ]; then
+    cp -a "$CAMERA_CONF" /etc/camera.conf 2>/dev/null
+    chmod 600 /etc/camera.conf 2>/dev/null
+  fi
 }
 
 if [ "$REQUEST_METHOD" = "POST" ]; then
@@ -67,7 +72,11 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
           MSG_ERR="Para ativar a autenticação RTSP, informe uma senha para o stream."
         else
           save_camera_conf
-          /media/mmcblk0p2/data/etc/scripts/20-rtsp-server restart >/dev/null 2>&1
+          if [ -x "$SCRIPT_DIR/20-rtsp-server" ]; then
+            "$SCRIPT_DIR/20-rtsp-server" restart >/dev/null 2>&1
+          else
+            killall -9 snx_rtsp_server_auth snx_rtsp_server 2>/dev/null
+          fi
           MSG_OK="Configurações do servidor RTSP salvas e serviço reiniciado com sucesso!"
         fi
         ;;
@@ -94,18 +103,21 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         [ -n "$clean_osd" ] && ISP_OSD_TXT="$clean_osd"
 
         save_camera_conf
-        /media/mmcblk0p2/data/etc/scripts/20-rtsp-server apply_isp >/dev/null 2>&1
-        /media/mmcblk0p2/data/etc/scripts/21-ir-control start >/dev/null 2>&1
+        [ -x "$SCRIPT_DIR/20-rtsp-server" ] && "$SCRIPT_DIR/20-rtsp-server" apply_isp >/dev/null 2>&1
+        [ -x "$SCRIPT_DIR/21-ir-control" ] && "$SCRIPT_DIR/21-ir-control" start >/dev/null 2>&1
         MSG_OK="Ajustes de imagem ISP e Visão Noturna aplicados em tempo real!"
         ;;
       restart_rtsp)
-        /media/mmcblk0p2/data/etc/scripts/20-rtsp-server restart >/dev/null 2>&1
+        if [ -x "$SCRIPT_DIR/20-rtsp-server" ]; then
+          "$SCRIPT_DIR/20-rtsp-server" restart >/dev/null 2>&1
+        fi
         MSG_OK="Servidor RTSP reiniciado com sucesso!"
         ;;
     esac
   fi
 fi
 
+[ -f "$CAMERA_CONF" ] && source "$CAMERA_CONF"
 [ -f /etc/camera.conf ] && source /etc/camera.conf
 CUR_RES="${RTSP_WIDTH:-1920}x${RTSP_HEIGHT:-1080}"
 LDR_VAL="$(gpio_aud read 2 2>/dev/null)"
