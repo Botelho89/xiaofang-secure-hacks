@@ -104,9 +104,15 @@ MEM_TOTAL_MB=$((MEM_TOTAL_KB / 1024))
 MEM_USED_MB=$((MEM_USED_KB / 1024))
 
 # Wi-Fi info
+WIFI_MODE="$(cat /var/run/wifi_mode 2>/dev/null || echo 'client')"
 WIFI_SSID="$(iwconfig wlan0 2>/dev/null | grep 'ESSID:' | cut -d'"' -f2)"
 WIFI_QUAL="$(iwconfig wlan0 2>/dev/null | grep -o 'Link Quality=[0-9/]*' | cut -d'=' -f2)"
 WIFI_MAC="$(ifconfig wlan0 2>/dev/null | awk '/HWaddr/ {print $5}')"
+if [ "$WIFI_MODE" = "ap" ]; then
+  [ -z "$WIFI_SSID" ] && WIFI_SSID="$(grep '^ssid=' /var/run/hostapd.conf 2>/dev/null | cut -d= -f2-)"
+  [ -z "$WIFI_SSID" ] && WIFI_SSID="XiaoFang-Hotspot"
+  WIFI_QUAL="Hotspot AP"
+fi
 
 # System info
 UPTIME_RAW="$(uptime)"

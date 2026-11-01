@@ -211,7 +211,7 @@ chown -R 0:0 "$MNT_P2" 2>/dev/null || true
 chmod -R 755 "$MNT_P2"/bin "$MNT_P2"/sbin "$MNT_P2"/usr/bin "$MNT_P2"/usr/sbin "$MNT_P2"/lib "$MNT_P2"/usr/lib "$MNT_P2"/usr/share/udhcpc "$MNT_P2"/www "$MNT_P2"/etc/scripts 2>/dev/null || true
 chmod 644 "$MNT_P2"/etc/scripts/10-telnetd "$MNT_P2"/etc/scripts/12-ftpd 2>/dev/null || true
 chmod 755 "$MNT_P2"/etc/init.d/rcS "$MNT_P2"/pivot_boot.sh 2>/dev/null || true
-chmod 600 "$MNT_P2"/etc/shadow "$MNT_P2"/etc/wpa_supplicant.conf "$MNT_P2"/etc/camera.conf "$MNT_P2"/etc/fang_web.conf 2>/dev/null || true
+chmod 600 "$MNT_P2"/etc/shadow "$MNT_P2"/etc/wpa_supplicant.conf "$MNT_P2"/etc/camera.conf "$MNT_P2"/etc/fang_web.conf "$MNT_P2"/etc/hostapd.conf 2>/dev/null || true
 
 echo "[+] Sincronizando dados com o cartão microSD (isso pode levar alguns segundos)..."
 sync
