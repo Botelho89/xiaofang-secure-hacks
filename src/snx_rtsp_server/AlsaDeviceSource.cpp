@@ -59,6 +59,8 @@ AlsaDeviceSource::AlsaDeviceSource(UsageEnvironment& env, int outputFd, unsigned
 	m_eventTriggerId = envir().taskScheduler().createEventTrigger(AlsaDeviceSource::deliverFrameStub);
 	memset(&m_mutex, 0, sizeof(m_mutex));
 	pthread_mutex_init(&m_mutex, NULL);
+	m_lastPresentationTime.tv_sec = 0;
+	m_lastPresentationTime.tv_usec = 0;
 }
 
 // Destructor
@@ -111,10 +113,6 @@ void AlsaDeviceSource::deliverFrame()
 
 		if (frame != NULL)
 		{				
-			gettimeofday(&fPresentationTime, NULL);
-			m_out.notify(fPresentationTime.tv_sec, frame->m_size);
-
-			fDurationInMicroseconds = 0;
 			if ((unsigned)frame->m_size > fMaxSize) 
 			{
 				fFrameSize = fMaxSize;
@@ -125,6 +123,25 @@ void AlsaDeviceSource::deliverFrame()
 				fFrameSize = frame->m_size;
 				fNumTruncatedBytes = 0;
 			}
+
+			// G.711 A-law 8kHz mono: 1 byte = 1 sample = 125 microseconds
+			fDurationInMicroseconds = ((unsigned long long)fFrameSize * 1000000ULL) / SAMPLE_RATE;
+
+			struct timeval now;
+			gettimeofday(&now, NULL);
+			if (timercmp(&now, &m_lastPresentationTime, <=)) {
+				// Prevent duplicate timestamps if dequeued within same microsecond
+				now = m_lastPresentationTime;
+				now.tv_usec += 125;
+				if (now.tv_usec >= 1000000) {
+					now.tv_sec += now.tv_usec / 1000000;
+					now.tv_usec %= 1000000;
+				}
+			}
+			fPresentationTime = now;
+			m_lastPresentationTime = fPresentationTime;
+
+			m_out.notify(fPresentationTime.tv_sec, frame->m_size);
 			
 			memcpy(fTo, frame->m_buffer, fFrameSize);
 			delete frame;

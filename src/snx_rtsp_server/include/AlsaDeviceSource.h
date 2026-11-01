@@ -104,6 +104,7 @@ class AlsaDeviceSource: public FramedSource
 		unsigned int m_queueSize;
 		pthread_t m_thid;
 		pthread_mutex_t m_mutex;
+		struct timeval m_lastPresentationTime;
 		std::string m_auxLine;
 };
 

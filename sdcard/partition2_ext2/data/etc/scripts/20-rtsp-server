@@ -59,9 +59,13 @@ start()
   stop >/dev/null 2>&1
   sleep 1
   LOG=/dev/null
+  RTSP_MIC_VOL="${RTSP_MIC_VOL:-18}"
   ARGS="-W $RTSP_WIDTH -H $RTSP_HEIGHT -Q $RTSP_QUEUE -b $RTSP_BITRATE -F $RTSP_FPS -P $RTSP_PORT -u $RTSP_PATH"
   if [ "$RTSP_AUDIO" = "1" ]; then
     ARGS="$ARGS -a"
+    if [ -x /media/mmcblk0p2/data/test/audio/snx_audio_vol_ctl ]; then
+      LD_LIBRARY_PATH=/media/mmcblk0p2/data/usr/lib/rtsp_lib /media/mmcblk0p2/data/test/audio/snx_audio_vol_ctl -d mic -v "$RTSP_MIC_VOL" >/dev/null 2>&1
+    fi
   fi
   echo "Starting RTSP server ($RTSP_WIDTH x $RTSP_HEIGHT @ ${RTSP_BITRATE}kbps, port $RTSP_PORT)..."
   if [ -x /media/mmcblk0p2/data/usr/bin/snx_rtsp_server_auth ] && [ -d /media/mmcblk0p2/data/usr/lib/rtsp_lib ]; then

@@ -199,5 +199,9 @@ RTPSink* UnicastServerMediaSubsession::createNewRTPSink(Groupsock* rtpGroupsock,
 		
 char const* UnicastServerMediaSubsession::getAuxSDPLine(RTPSink* rtpSink,FramedSource* inputSource)
 {
+	(void)inputSource;
+	if (m_format == WA_PCMA) {
+		return "a=rtpmap:8 PCMA/8000/1\r\n";
+	}
 	return this->getAuxLine(dynamic_cast<V4L2DeviceSource*>(m_replicator->inputSource()), rtpSink->rtpPayloadType());
 }

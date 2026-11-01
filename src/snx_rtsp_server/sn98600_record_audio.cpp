@@ -28,6 +28,13 @@
 #include "sn98600_record_audio.h"
 #include "snx_lib.h"
 
+extern "C" {
+int snx_audio_mic_vol_set(int dev, int vol);
+int snx_audio_mic_vol_set_mute(int dev, int mute);
+int snx_audio_mic_vol_get(int dev, int *vol);
+int snx_audio_mic_vol_get_mute(int dev, int *mute);
+}
+
 static int thread_enable, thread_exit;
 static pthread_mutex_t thread_lock;
 static pthread_cond_t thread_cond;
@@ -146,6 +153,7 @@ static int snx98600_record_audio_close(struct sonix_audio *audio)
 int snx98600_record_audio_start(struct sonix_audio *audio)
 {
 	int rc = 0;
+	int cur_vol = 0;
 
 	if (!audio) {
 		rc = EINVAL;
@@ -168,6 +176,13 @@ int snx98600_record_audio_start(struct sonix_audio *audio)
 	
 
 	__ERR_MSG("start audio input\n");
+
+	/* Ensure hardware microphone is unmuted and volume is initialized */
+	snx_audio_mic_vol_set_mute(0, 0);
+	if (snx_audio_mic_vol_get(0, &cur_vol) == 0 && cur_vol == 0) {
+		snx_audio_mic_vol_set(0, 18);
+	}
+
 	pthread_mutex_lock(&thread_lock);
 	thread_enable = 1;
 	/* start detection action */
