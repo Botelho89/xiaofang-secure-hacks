@@ -1,0 +1,152 @@
+#!/bin/sh
+# ==============================================================================
+# XiaoFang Secure OS - Monitor do Botão Físico SETUP (Sonix SN98600 GPIO 2)
+# ==============================================================================
+# Funcionalidade:
+# - Pressionar e segurar o botão SETUP por 3 segundos:
+#   Alterna (Toggle) entre Modo Cliente Wi-Fi e Hotspot de Recuperação (Auto-AP).
+# - Feedback visual instantâneo: Pisca o LED de status (GPIO 3).
+# ==============================================================================
+
+PIDFILE="/var/run/button-daemon.pid"
+GPIO_LED="/usr/bin/gpio_led"
+BLINK_TOOL="/usr/bin/gpio3_blink"
+NET_SCRIPT="/etc/scripts/01-network"
+MODE_FILE="/var/run/wifi_mode"
+
+# Pisca o LED de status para fornecer feedback visual ao usuário
+blink_feedback() {
+  local count="${1:-5}"
+  if [ -x "$BLINK_TOOL" ]; then
+    "$BLINK_TOOL" -t 80 2>/dev/null &
+  elif [ -x "$GPIO_LED" ]; then
+    (
+      i=0
+      while [ $i -lt "$count" ]; do
+        "$GPIO_LED" -n 3 -m 1 -v 1 2>/dev/null
+        usleep 100000 2>/dev/null || sleep 1
+        "$GPIO_LED" -n 3 -m 1 -v 0 2>/dev/null
+        usleep 100000 2>/dev/null || sleep 1
+        i=$((i + 1))
+      done
+    ) &
+  fi
+}
+
+# Lê o estado do botão físico SETUP (GPIO 2)
+# Retorna 0 se PRESSIONADO (nível LOW / GND), 1 se SOLTO (HIGH / 3.3V pull-up)
+is_button_pressed() {
+  # 1. Tenta leitura direta e rápida via sysfs se exportado
+  if [ -r /sys/class/gpio/gpio2/value ]; then
+    read -r val < /sys/class/gpio/gpio2/value 2>/dev/null
+    [ "$val" = "0" ] && return 0
+    return 1
+  fi
+
+  # 2. Leitura via utilitário de hardware Sonix (gpio_led -n 2 -m 0)
+  if [ -x "$GPIO_LED" ]; then
+    "$GPIO_LED" -n 2 -m 0 >/dev/null 2>&1
+    # gpio_led retorna o valor lido como exit code: 0 = pressionado, 1 = solto
+    [ $? -eq 0 ] && return 0
+    return 1
+  fi
+
+  return 1
+}
+
+# Loop principal de monitoramento com baixo consumo de CPU
+monitor_loop() {
+  echo "[+] Monitor do botao SETUP ativo (PID $$)..."
+
+  # Tenta exportar GPIO 2 no sysfs se suportado pelo kernel
+  if [ -d /sys/class/gpio ] && [ ! -d /sys/class/gpio/gpio2 ]; then
+    echo 2 > /sys/class/gpio/export 2>/dev/null
+    echo in > /sys/class/gpio/gpio2/direction 2>/dev/null
+  fi
+
+  hold_count=0
+  threshold=6  # 6 verificações x 500ms = 3.0 segundos contínuos
+
+  while true; do
+    if is_button_pressed; then
+      hold_count=$((hold_count + 1))
+
+      if [ $hold_count -ge $threshold ]; then
+        echo "[!] Botao SETUP mantido por 3 segundos! Alternando modo de rede..."
+        blink_feedback 6
+
+        current_mode="$(cat "$MODE_FILE" 2>/dev/null || echo 'desconhecido')"
+        if [ "$current_mode" = "ap" ]; then
+          echo "[+] Saindo de AP -> Tentando conectar como Cliente Wi-Fi..."
+          [ -x "$NET_SCRIPT" ] && "$NET_SCRIPT" client &
+        else
+          echo "[!] Acionando Modo Ponto de Acesso (Hotspot de Recuperacao)..."
+          [ -x "$NET_SCRIPT" ] && "$NET_SCRIPT" ap &
+        fi
+
+        # Aguarda soltar o botão antes de continuar para evitar múltiplos disparos
+        while is_button_pressed; do
+          usleep 500000 2>/dev/null || sleep 1
+        done
+        hold_count=0
+      fi
+    else
+      hold_count=0
+    fi
+
+    usleep 500000 2>/dev/null || sleep 1
+  done
+}
+
+status() {
+  pid="$(cat "$PIDFILE" 2>/dev/null)"
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+    echo "PID: $pid (Monitorando botao SETUP em GPIO 2)"
+    return 0
+  fi
+  echo "Parado"
+  return 1
+}
+
+start() {
+  if status >/dev/null 2>&1; then
+    echo "[-] Monitor do botao ja esta em execucao."
+    return 0
+  fi
+  echo "Iniciando monitoramento do botao SETUP (GPIO 2)..."
+  monitor_loop </dev/null >/dev/null 2>&1 &
+  echo "$!" > "$PIDFILE"
+}
+
+stop() {
+  pid="$(cat "$PIDFILE" 2>/dev/null)"
+  if [ -n "$pid" ]; then
+    kill "$pid" 2>/dev/null
+    rm -f "$PIDFILE"
+  fi
+  killall 03-button-daemon 2>/dev/null || true
+}
+
+case "$1" in
+  start)
+    start
+    ;;
+  stop)
+    stop
+    ;;
+  status)
+    status
+    ;;
+  restart)
+    stop
+    sleep 1
+    start
+    ;;
+  *)
+    if status >/dev/null 2>&1; then
+      status
+    else
+      start
+    fi
+    ;;
+esac

@@ -36,27 +36,37 @@ Se o cartão atual queimar, você não precisa baixar nada da internet novamente
 
 ---
 
-## 2. Como Configurar o Wi-Fi no Cartão Antes do Boot
+## 2. Como Configurar o Wi-Fi no Cartão (3 Formas Flexíveis)
 
-Se a câmera for inicializada em uma nova rede Wi-Fi ou novo roteador, você pode definir as credenciais diretamente no cartão microSD:
+O sistema possui uma arquitetura de resiliência em 3 camadas para que a câmera nunca fique inacessível na rede:
 
-1. Monte a segunda partição do cartão (`FANG_ROOTFS` / ext2).
-2. Abra o arquivo `/etc/wpa_supplicant.conf` como root:
-   ```bash
-   sudo nano /media/$USER/FANG_ROOTFS/etc/wpa_supplicant.conf
-   ```
-3. Ajuste o nome da sua rede (`ssid`) e a senha (`psk`):
+### Método A: Pré-configuração no script (Recomendado no Linux)
+Ao executar o `./prepare_sdcard.sh /dev/sdX`, o assistente perguntará interativamente se você deseja configurar o Wi-Fi. Basta digitar o nome da rede (SSID) e a senha; o script já grava tudo pronto nas partições.
+
+### Método B: Configuração Offline no Windows, Mac ou Linux (via FAT32)
+Usuários de Windows e macOS não conseguem abrir partições Linux (`ext2`), mas a **Partição 1 (`FANG_BOOT`) é FAT32** e abre nativamente:
+1. Abra a Partição 1 do cartão em qualquer computador.
+2. Crie ou renomeie o arquivo `wifi.txt.example` para **`wifi.txt`** na raiz do cartão.
+3. Preencha seus dados de forma simples:
    ```ini
-   ctrl_interface=/var/run/wpa_supplicant
-   update_config=1
-   network={
-       ssid="Nome_Da_Sua_Rede"
-       scan_ssid=1
-       key_mgmt=WPA-PSK
-       psk="Sua_Senha_WiFi"
-   }
+   ssid=Nome_Da_Sua_Rede
+   password=Sua_Senha_WiFi
    ```
-4. Salve o arquivo e ejete o cartão com segurança (`sync`).
+4. No boot, o sistema lerá o `wifi.txt` e configurará a conexão automaticamente.
+
+### Método C: Herança Automática do Firmware de Fábrica
+Se a câmera já tiver sido pareada no aplicativo Mi Home em algum momento, ela já possui a rede Wi-Fi gravada na memória interna. O sistema operacional detecta essa configuração e **herda o Wi-Fi automaticamente**, sem necessidade de digitar senha.
+
+---
+
+### Plano de Contingência: Modo Ponto de Acesso Automático (Auto-AP)
+Se o roteador estiver desligado, a senha for digitada errada ou a câmera nunca tiver sido pareada:
+1. Após 25 segundos tentando conectar sem sucesso, a câmera ativa o **Modo Ponto de Acesso (Hotspot)**:
+   * **Nome da Rede (SSID):** `XiaoFang-XXXX` (onde `XXXX` são os últimos dígitos do MAC)
+   * **IP da Câmera:** `192.168.4.1`
+2. Conecte seu celular ou notebook na rede Wi-Fi `XiaoFang-XXXX`.
+3. Abra o navegador e acesse: `http://192.168.4.1/`.
+4. Vá na aba **Rede Wi-Fi**, clique em **Escanear Redes**, selecione sua rede doméstica, digite a senha e clique em salvar. A câmera reconectará à sua rede de casa automaticamente.
 
 ---
 

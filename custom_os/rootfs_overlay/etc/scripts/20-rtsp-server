@@ -45,7 +45,10 @@ apply_isp()
 
 status()
 {
-  pid="$(pidof snx_rtsp_server_auth snx_rtsp_server 2>/dev/null | awk '{print $1}')"
+  pid="$(pidof snx_rtsp_server_auth 2>/dev/null || pidof snx_rtsp_server 2>/dev/null)"
+  if [ -z "$pid" ]; then
+    pid="$(ps | grep -E 'snx_rtsp_server' | grep -v grep | awk '{print $1}' | head -n 1)"
+  fi
   if [ -n "$pid" ]; then
     echo "$pid" > "$PIDFILE"
     echo "PID: $pid"

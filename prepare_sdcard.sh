@@ -55,6 +55,29 @@ if [ "$CONFIRM" != "sim" ]; then
   exit 0
 fi
 
+echo ""
+echo "=================================================================="
+echo "          CONFIGURAÇÃO DE REDE WI-FI (OPCIONAL)                   "
+echo "=================================================================="
+echo "Se a câmera já foi pareada no aplicativo Mi Home, ela herdará a"
+echo "rede Wi-Fi automaticamente da memória interna."
+echo "Caso contrário, informe o SSID e a senha agora para que o cartão"
+echo "já seja gravado pronto para conectar no seu roteador."
+echo "------------------------------------------------------------------"
+read -p "Deseja pré-configurar o Wi-Fi agora no cartão? (S/n): " CFG_WIFI
+CFG_WIFI="${CFG_WIFI:-S}"
+
+WIFI_SSID=""
+WIFI_PASS=""
+if [ "$CFG_WIFI" = "s" ] || [ "$CFG_WIFI" = "S" ] || [ "$CFG_WIFI" = "sim" ] || [ "$CFG_WIFI" = "SIM" ]; then
+  read -p "  -> Digite o nome da rede Wi-Fi (SSID): " WIFI_SSID
+  read -s -p "  -> Digite a senha do Wi-Fi (deixe em branco se aberta): " WIFI_PASS
+  echo ""
+  if [ -n "$WIFI_SSID" ]; then
+    echo "[+] Wi-Fi registrado: SSID '$WIFI_SSID'"
+  fi
+fi
+
 echo "[+] Desmontando partições existentes em $TARGET_DEV..."
 for part in $(lsblk -ln -o PATH "$TARGET_DEV" | tail -n +2); do
   umount "$part" 2>/dev/null || true
@@ -114,8 +137,18 @@ mount "$P2_DEV" "$MNT_P2"
 echo "[+] Copiando arquivos da Partição 1 (Boot / Gatilho de Inicialização)..."
 if [ -d "$BOOT_SRC" ]; then
   cp -a "$BOOT_SRC/snx_autorun.sh" "$MNT_P1"/
+  [ -f "$BOOT_SRC/wifi.txt.example" ] && cp -a "$BOOT_SRC/wifi.txt.example" "$MNT_P1"/
 fi
 touch "$MNT_P1/ENABLE_CUSTOM_BOOT" "$MNT_P1/ENABLE_TEST_BOOT"
+
+# Se o usuário informou o Wi-Fi interativamente, aplica na Partição 1 e na Partição 2
+if [ -n "$WIFI_SSID" ]; then
+  echo "[+] Gravando credenciais Wi-Fi fornecidas..."
+  cat << EOF > "$MNT_P1/wifi.txt"
+ssid=${WIFI_SSID}
+password=${WIFI_PASS}
+EOF
+fi
 
 echo "[+] Instalando script de transição (pivot_boot) na Partição 2..."
 if [ -f "$BOOT_SRC/pivot_boot.sh" ]; then
@@ -124,12 +157,31 @@ if [ -f "$BOOT_SRC/pivot_boot.sh" ]; then
 fi
 
 echo "[+] Criando diretórios padrão de sistema (proc, sys, dev, tmp, etc.)..."
-mkdir -p "$MNT_P2"/proc "$MNT_P2"/sys "$MNT_P2"/dev "$MNT_P2"/tmp "$MNT_P2"/var/log "$MNT_P2"/var/run "$MNT_P2"/var/lock "$MNT_P2"/root "$MNT_P2"/mnt "$MNT_P2"/rom
+mkdir -p "$MNT_P2"/proc "$MNT_P2"/sys "$MNT_P2"/dev "$MNT_P2"/tmp "$MNT_P2"/var/log "$MNT_P2"/var/run "$MNT_P2"/var/lock "$MNT_P2"/root "$MNT_P2"/mnt "$MNT_P2"/rom "$MNT_P2"/var/lib/misc
 chmod 1777 "$MNT_P2"/tmp
 
 echo "[+] Copiando arquivos base do XiaoFang Secure OS (RootFS Overlay)..."
 if [ -d "$OVERLAY_SRC" ]; then
   cp -a "$OVERLAY_SRC"/* "$MNT_P2"/
+fi
+
+# Aplica credenciais no wpa_supplicant.conf se informado
+if [ -n "$WIFI_SSID" ]; then
+  cat << EOF > "$MNT_P2/etc/wpa_supplicant.conf"
+ctrl_interface=/var/run/wpa_supplicant
+ctrl_interface_group=0
+ap_scan=1
+
+network={
+	ssid="${WIFI_SSID}"
+	key_mgmt=WPA-PSK
+	pairwise=CCMP TKIP
+	group=CCMP TKIP WEP104 WEP40
+	psk="${WIFI_PASS}"
+	scan_ssid=1
+	priority=2
+}
+EOF
 fi
 
 # Cria compatibilidade para caminhos legados (/media/mmcblk0p2/data/...)
@@ -149,11 +201,17 @@ sync
 echo "=================================================================="
 echo "          [SUCESSO] Cartão microSD preparado com sucesso!         "
 echo "=================================================================="
-echo "Próximos passos:"
-echo "1. Se quiser configurar o Wi-Fi antes de ligar a câmera:"
-echo "   Edite o arquivo: $P2_DEV montado -> etc/wpa_supplicant.conf"
-echo "   (ou configure pela aba 'Rede Wi-Fi' no painel web da câmera)."
-echo "2. Ejete o cartão com segurança."
-echo "3. Insira na Xiaomi XiaoFang e ligue na tomada."
-echo "4. O sistema carregará com o novo painel seguro na porta 80 e RTSP na 554."
+echo "Instruções de Inicialização:"
+echo "1. Insira o cartão microSD na Xiaomi XiaoFang e ligue na tomada."
+echo "2. Conectividade:"
+if [ -n "$WIFI_SSID" ]; then
+  echo "   -> A câmera conectará na rede '$WIFI_SSID' via DHCP."
+else
+  echo "   -> Se já pareada no app: herdará o Wi-Fi da memória interna."
+  echo "   -> Se não pareada ou falhar: ativará Hotspot 'XiaoFang-XXXX'"
+  echo "      com IP 192.168.4.1 para configuração direta no navegador."
+  echo "   -> Para configurar offline no Windows/Mac: crie o arquivo"
+  echo "      'wifi.txt' na partição FAT32 do cartão com ssid=... e password=..."
+fi
+echo "3. O painel estará disponível na porta 80 e o stream RTSP na 554."
 echo "=================================================================="

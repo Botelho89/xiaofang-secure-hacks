@@ -91,6 +91,10 @@ if [ -n "$ACTION_LOG" ]; then
   echo "<div class='card'><div class='card-title' style='margin-bottom:0.5rem;'>Resultado da Reconexão</div><pre class='codebox'>$(html_escape "$ACTION_LOG")</pre></div>"
 fi
 
+if [ "$CUR_IP" = "192.168.4.1" ]; then
+  echo "<div class='alert' style='background:rgba(245, 158, 11, 0.2);border:1px solid #f59e0b;color:#fde68a;padding:0.75rem 1rem;border-radius:8px;margin-bottom:1.25rem;'><strong>Modo Ponto de Acesso (Hotspot) Ativo:</strong> A câmera está operando em modo de recuperação. Selecione sua rede Wi-Fi doméstica na lista abaixo para conectar a câmera à sua rede local.</div>"
+fi
+
 cat << EOF
 <div class="grid">
   <div class="card" style="margin-bottom:0;">
@@ -114,7 +118,7 @@ cat << EOF
   <div class="card" style="margin-bottom:0;">
     <div class="card-header">
       <div class="card-title">Configuração Wi-Fi (Cliente WPA/WPA2)</div>
-      <span class="badge badge-success">Modo Cliente</span>
+      $([ "$CUR_IP" = "192.168.4.1" ] && echo '<span class="badge badge-warning">Hotspot Ativo</span>' || echo '<span class="badge badge-success">Modo Cliente</span>')
     </div>
     <form method="post" action="/cgi-bin/network">
       <input type="hidden" name="csrf" value="${CSRF_TOKEN}">

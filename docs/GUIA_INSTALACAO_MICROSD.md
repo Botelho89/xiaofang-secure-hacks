@@ -41,11 +41,11 @@ sudo ./prepare_sdcard.sh /dev/sdX
 
 O script solicitará confirmação digitando `sim`, criará a tabela de partições MBR, formatará em FAT32 e ext2, e instalará a base do novo sistema operacional.
 
-### Passo 3: Configurar o seu Wi-Fi (Opcional se já pareada no app)
-Se a câmera já foi pareada no app oficial, o sistema herdará o Wi-Fi automaticamente. Caso deseje configurar manualmente:
-```bash
-sudo nano /media/$USER/FANG_ROOTFS/etc/wpa_supplicant.conf
-```
+### Passo 3: Configurar o seu Wi-Fi (Interativo, FAT32 ou Auto-AP)
+* **Durante o script:** O próprio `prepare_sdcard.sh` pergunta seu SSID e senha do Wi-Fi.
+* **Via Windows/Mac:** Caso prefira, crie um arquivo simples `wifi.txt` na partição FAT32 com `ssid=...` e `password=...`.
+* **Herança da Câmera:** Se a câmera já foi pareada no app Mi Home anteriormente, ela herdará as credenciais automaticamente.
+* **Failover Auto-AP:** Caso não haja Wi-Fi configurado ou o roteador esteja offline, a câmera subirá como Ponto de Acesso `XiaoFang-XXXX` no IP `192.168.4.1`.
 
 ### Passo 4: Testar na Câmera
 1. Ejete o cartão com segurança do computador:

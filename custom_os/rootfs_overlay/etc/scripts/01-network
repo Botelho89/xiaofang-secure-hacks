@@ -1,40 +1,141 @@
 #!/bin/sh
 # ==============================================================================
-# 01-network - Gerenciador de Rede Wi-Fi (Cliente e AP)
+# XiaoFang Secure OS - Gerenciador de Rede Wi-Fi com Failover Auto-AP
+# Suporta: Modo Cliente com fallback automático para Ponto de Acesso (Hotspot)
 # ==============================================================================
 
 PIDFILE="/var/run/wpa_supplicant.pid"
 CONF_FILE="/etc/wpa_supplicant.conf"
-[ ! -f "$CONF_FILE" ] && CONF_FILE="/media/mmcblk0p2/data/etc/wpa_supplicant.conf"
+UDHCPD_CONF="/etc/udhcpd.conf"
+MODE_FILE="/var/run/wifi_mode"
+SCRIPT_DHCP="/usr/share/udhcpc/default.script"
 
-status()
-{
-  pid="$(pidof wpa_supplicant 2>/dev/null | awk '{print $1}')"
-  if [ -n "$pid" ]; then
-    echo "PID: $pid"
-    return 0
+get_mac_suffix() {
+  local mac="$(cat /sys/class/net/wlan0/address 2>/dev/null | tr -d ':')"
+  if [ -n "$mac" ]; then
+    printf '%s' "${mac#"${mac%????}"}" | tr 'a-f' 'A-F'
+  else
+    echo "Setup"
   fi
-  return 1
 }
 
-start()
-{
-  echo "Reiniciando conexao de rede Wi-Fi..."
-  killall -9 wpa_supplicant udhcpc 2>/dev/null
+status() {
+  local mode="$(cat "$MODE_FILE" 2>/dev/null || echo 'desconhecido')"
+  local cur_ip="$(ifconfig wlan0 2>/dev/null | grep 'inet addr:' | cut -d: -f2 | awk '{print $1}')"
+  local cur_ssid="$(iwconfig wlan0 2>/dev/null | grep 'ESSID:' | cut -d'"' -f2)"
+  
+  if [ -z "$cur_ip" ]; then
+    echo "Rede offline (sem IP atribuido)"
+    return 1
+  fi
+  
+  if [ "$mode" = "ap" ] || [ "$cur_ip" = "192.168.4.1" ]; then
+    echo "Modo: Ponto de Acesso (AP) | SSID: ${cur_ssid:-XiaoFang-Setup} | IP: 192.168.4.1"
+  else
+    echo "Modo: Cliente Wi-Fi | SSID: ${cur_ssid:-Conectado} | IP: $cur_ip"
+  fi
+  return 0
+}
+
+stop() {
+  echo "[+] Parando servicos de rede..."
+  killall -9 wpa_supplicant udhcpc udhcpd 2>/dev/null || true
+  rm -f "$PIDFILE" /var/run/udhcpc.pid /var/run/udhcpd.pid "$MODE_FILE" 2>/dev/null
+}
+
+start_ap() {
+  local suffix="$(get_mac_suffix)"
+  local ap_ssid="XiaoFang-${suffix}"
+  
+  echo "=========================================================="
+  echo "[!] Acionando Modo Ponto de Acesso (Hotspot de Recuperacao)"
+  echo "    SSID: $ap_ssid"
+  echo "    IP:   192.168.4.1"
+  echo "=========================================================="
+  
+  stop
   sleep 1
-  if [ -f "$CONF_FILE" ]; then
-    wpa_supplicant -B -i wlan0 -c "$CONF_FILE" -P "$PIDFILE"
-    udhcpc -i wlan0 -b -p /var/run/udhcpc.pid -s /usr/share/udhcpc/default.script
+  
+  ifconfig lo up 2>/dev/null
+  ifconfig wlan0 down 2>/dev/null
+  
+  # Configura interface wlan0 em modo Master (AP) com IP estático 192.168.4.1
+  iwconfig wlan0 mode Master 2>/dev/null || true
+  iwconfig wlan0 essid "$ap_ssid" 2>/dev/null || true
+  ifconfig wlan0 192.168.4.1 netmask 255.255.255.0 up
+  
+  # Gera configuração do wpa_supplicant em modo AP
+  cat << EOF > /var/run/wpa_ap.conf
+ctrl_interface=/var/run/wpa_supplicant
+ap_scan=2
+network={
+	ssid="${ap_ssid}"
+	mode=2
+	key_mgmt=NONE
+	frequency=2437
+}
+EOF
+  wpa_supplicant -B -i wlan0 -c /var/run/wpa_ap.conf -P "$PIDFILE" 2>/dev/null || true
+
+  # Inicia servidor DHCP local (udhcpd) para distribuir IPs na faixa 192.168.4.x
+  mkdir -p /var/lib/misc
+  touch /var/lib/misc/udhcpd.leases
+  if [ -f "$UDHCPD_CONF" ]; then
+    udhcpd "$UDHCPD_CONF"
+  else
+    udhcpd
+  fi
+  
+  echo "ap" > "$MODE_FILE"
+  echo "[+] Hotspot ativo com sucesso!"
+  echo "    Conecte seu celular ou computador na rede Wi-Fi '$ap_ssid'"
+  echo "    Acesse no navegador: http://192.168.4.1/"
+  echo "=========================================================="
+}
+
+start_client() {
+  echo "[+] Tentando conexao como Cliente Wi-Fi..."
+  stop
+  sleep 1
+  
+  ifconfig lo up 2>/dev/null
+  ifconfig wlan0 up 2>/dev/null
+  
+  wpa_supplicant -B -i wlan0 -c "$CONF_FILE" -P "$PIDFILE"
+  
+  # Tenta obter endereço IP via DHCP por até 25 segundos (5 tentativas de 5s)
+  echo "[+] Solicitando IP via DHCP (udhcpc)..."
+  udhcpc -i wlan0 -n -t 5 -T 4 -q -s "$SCRIPT_DHCP"
+  
+  local cur_ip="$(ifconfig wlan0 2>/dev/null | grep 'inet addr:' | cut -d: -f2 | awk '{print $1}')"
+  if [ -n "$cur_ip" ] && [ "$cur_ip" != "192.168.4.1" ]; then
+    echo "[+] Conexao Wi-Fi estabelecida com sucesso! IP: $cur_ip"
+    echo "client" > "$MODE_FILE"
+    # Mantém daemon de DHCP rodando em segundo plano para renovação de leases
+    udhcpc -i wlan0 -b -p /var/run/udhcpc.pid -s "$SCRIPT_DHCP" >/dev/null 2>&1
+    return 0
+  else
+    echo "[-] Falha: Nenhum IP recebido via DHCP no tempo limite."
+    return 1
   fi
 }
 
-stop()
-{
-  killall -9 wpa_supplicant udhcpc 2>/dev/null
-  rm -f "$PIDFILE" /var/run/udhcpc.pid 2>/dev/null
+start() {
+  # 1. Se o arquivo wpa_supplicant.conf contiver o placeholder padrão ou não existir, ativa direto o AP
+  if [ ! -f "$CONF_FILE" ] || grep -q "SUA_REDE_WIFI" "$CONF_FILE" 2>/dev/null; then
+    echo "[!] Nenhuma rede Wi-Fi valida configurada em $CONF_FILE."
+    start_ap
+    return
+  fi
+
+  # 2. Tenta conectar como cliente no roteador configurado
+  if ! start_client; then
+    echo "[!] Conexao como cliente falhou ou roteador inacessivel. Acionando Fallback..."
+    start_ap
+  fi
 }
 
-case $1 in
+case "$1" in
   start)
     start
     ;;
@@ -45,16 +146,19 @@ case $1 in
     status
     ;;
   restart)
-    stop
-    sleep 1
     start
+    ;;
+  ap)
+    start_ap
+    ;;
+  client)
+    start_client
     ;;
   *)
     if status >/dev/null 2>&1; then
-      echo "Network is running"
+      status
     else
       start
     fi
     ;;
 esac
-

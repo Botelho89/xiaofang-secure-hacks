@@ -79,8 +79,10 @@ fi
 RTSP_PID=""
 if [ -x "$SCRIPT_DIR/20-rtsp-server" ]; then
   RTSP_PID="$("$SCRIPT_DIR/20-rtsp-server" status 2>/dev/null)"
-else
-  rtsp_pids="$(pidof snx_rtsp_server_auth snx_rtsp_server 2>/dev/null | awk '{print $1}')"
+fi
+if [ -z "$RTSP_PID" ]; then
+  rtsp_pids="$(pidof snx_rtsp_server_auth 2>/dev/null || pidof snx_rtsp_server 2>/dev/null)"
+  [ -z "$rtsp_pids" ] && rtsp_pids="$(ps | grep -E 'snx_rtsp_server' | grep -v grep | awk '{print $1}' | head -n 1)"
   [ -n "$rtsp_pids" ] && RTSP_PID="PID: $rtsp_pids"
 fi
 
@@ -110,8 +112,11 @@ WIFI_MAC="$(ifconfig wlan0 2>/dev/null | awk '/HWaddr/ {print $5}')"
 UPTIME_RAW="$(uptime)"
 UPTIME_CLEAN="$(echo "$UPTIME_RAW" | sed 's/.*up \([^,]*\),.*/\1/')"
 LOAD_AVG="$(awk '{print $1", "$2", "$3}' /proc/loadavg)"
-FW_VER="$(cat /etc/os-release 2>/dev/null | grep '^VERSION=' | cut -d'=' -f2 | tr -d '\"')"
-[ -z "$FW_VER" ] && FW_VER="$(cat /etc/os-release 2>/dev/null | cut -d'=' -f2 | tr -d '\"')"
+FW_VER=""
+if [ -f /etc/os-release ]; then
+  FW_VER="$(grep -E '^(PRETTY_NAME|VERSION)=' /etc/os-release 2>/dev/null | head -n 1 | cut -d'=' -f2 | tr -d '\"')"
+fi
+[ -z "$FW_VER" ] && [ -f /etc/version ] && FW_VER="$(cat /etc/version 2>/dev/null)"
 [ -z "$FW_VER" ] && FW_VER="1.0 (3.0.3.56)"
 
 CUR_TZ="$(cat /etc/TZ 2>/dev/null)"
@@ -120,6 +125,13 @@ CUR_TZ="$(cat /etc/TZ 2>/dev/null)"
 CUR_HOST="$(cat /etc/hostname 2>/dev/null)"
 [ -z "$CUR_HOST" ] && CUR_HOST="$(hostname 2>/dev/null)"
 [ -z "$CUR_HOST" ] && CUR_HOST="iSmartCam"
+
+# Escapamento prévio de strings para integridade no template HTML
+ESC_HOST="$(html_escape "$CUR_HOST")"
+ESC_TZ="$(html_escape "$CUR_TZ")"
+ESC_SSID="$(html_escape "${WIFI_SSID:-Desconectado}")"
+ESC_RTSP_DISPLAY="$(html_escape "$RTSP_URL_DISPLAY")"
+ESC_RTSP_COPY="$(html_escape "$RTSP_URL_COPY")"
 
 render_header "Painel Principal" "status"
 
@@ -154,7 +166,7 @@ cat << EOF
   <div class="card" style="margin-bottom:0;">
     <div class="kpi-label">Conexão Wi-Fi</div>
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:0.4rem;">
-      <div class="kpi-val">$(html_escape "${WIFI_SSID:-Desconectado}")</div>
+      <div class="kpi-val">${ESC_SSID}</div>
       <span class="badge badge-success">${WIFI_QUAL:-OK}</span>
     </div>
     <div class="kpi-sub">IP: <code>${CAM_IP}</code> &bull; MAC: <code>${WIFI_MAC}</code></div>
@@ -178,10 +190,10 @@ cat << EOF
   <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.75rem;">
     <div>
       <span style="color:var(--text-muted);font-size:0.85rem;margin-right:0.5rem;">URL do Stream:</span>
-      <span class="code-inline">$(html_escape "$RTSP_URL_DISPLAY")</span>
+      <span class="code-inline">${ESC_RTSP_DISPLAY}</span>
     </div>
     <div style="display:flex;gap:0.5rem;">
-      <button type="button" class="btn btn-secondary btn-sm" onclick="copyText('$(html_escape "$RTSP_URL_COPY")', this)">Copiar URL Completa</button>
+      <button type="button" class="btn btn-secondary btn-sm" onclick="copyText('${ESC_RTSP_COPY}', this)">Copiar URL Completa</button>
     </div>
   </div>
 </div>
@@ -198,11 +210,11 @@ cat << EOF
       <div class="form-row">
         <div>
           <label for="hostname">Nome do Dispositivo (Hostname)</label>
-          <input type="text" id="hostname" name="hostname" value="$(html_escape "$CUR_HOST")" required>
+          <input type="text" id="hostname" name="hostname" value="${ESC_HOST}" required>
         </div>
         <div>
           <label for="tz">Fuso Horário (POSIX TZ)</label>
-          <input type="text" id="tz" name="tz" value="$(html_escape "$CUR_TZ")" required>
+          <input type="text" id="tz" name="tz" value="${ESC_TZ}" required>
         </div>
       </div>
       <div style="display:flex;gap:0.6rem;flex-wrap:wrap;">

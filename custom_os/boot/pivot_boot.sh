@@ -27,11 +27,38 @@ mount -t sysfs none "$NEW_ROOT/sys" 2>/dev/null
 mount --bind /dev "$NEW_ROOT/dev" 2>/dev/null
 mount -t devpts devpts "$NEW_ROOT/dev/pts" 2>/dev/null
 
-# 2.1 Herança automática de Wi-Fi: se o SD tiver o template padrão, herda as credenciais ativas da câmera
-if [ -f "/etc/wpa_supplicant.conf" ]; then
+# 2.1 Configuração Inteligente de Wi-Fi (FAT32 -> Herança de Fábrica -> Auto-AP)
+if [ -f "/media/mmcblk0p1/wifi.txt" ]; then
+    w_ssid="$(grep -i '^ssid=' /media/mmcblk0p1/wifi.txt 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '\r\n"')"
+    w_pass="$(grep -iE '^(psk|password|pass)=' /media/mmcblk0p1/wifi.txt 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '\r\n"')"
+    if [ -n "$w_ssid" ]; then
+        echo "[+] Configurando Wi-Fi a partir de /media/mmcblk0p1/wifi.txt (SSID: $w_ssid)..." >> "$LOG_FILE"
+        cat << EOF > "$NEW_ROOT/etc/wpa_supplicant.conf"
+ctrl_interface=/var/run/wpa_supplicant
+ctrl_interface_group=0
+ap_scan=1
+
+network={
+	ssid="${w_ssid}"
+	key_mgmt=WPA-PSK
+	pairwise=CCMP TKIP
+	group=CCMP TKIP WEP104 WEP40
+	psk="${w_pass}"
+	scan_ssid=1
+	priority=2
+}
+EOF
+        chmod 600 "$NEW_ROOT/etc/wpa_supplicant.conf"
+    fi
+elif [ -f "/media/mmcblk0p1/wpa_supplicant.conf" ] && ! grep -q "SUA_REDE_WIFI" "/media/mmcblk0p1/wpa_supplicant.conf" 2>/dev/null; then
+    echo "[+] Aplicando configuracao Wi-Fi da particao FAT32 (wpa_supplicant.conf)..." >> "$LOG_FILE"
+    cp -a /media/mmcblk0p1/wpa_supplicant.conf "$NEW_ROOT/etc/wpa_supplicant.conf"
+    chmod 600 "$NEW_ROOT/etc/wpa_supplicant.conf"
+elif [ -f "/etc/wpa_supplicant.conf" ]; then
     if [ ! -f "$NEW_ROOT/etc/wpa_supplicant.conf" ] || grep -q "SUA_REDE_WIFI" "$NEW_ROOT/etc/wpa_supplicant.conf" 2>/dev/null; then
         echo "[+] Herdando configuracao de Wi-Fi ativa da camera..." >> "$LOG_FILE"
         cp -a /etc/wpa_supplicant.conf "$NEW_ROOT/etc/wpa_supplicant.conf"
+        chmod 600 "$NEW_ROOT/etc/wpa_supplicant.conf"
     fi
 fi
 
