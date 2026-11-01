@@ -98,34 +98,24 @@ void AlsaDeviceSource::doStopGettingFrames()
 // deliver frame to the sink
 void AlsaDeviceSource::deliverFrame()
 {			
-	int isQueueEmpty = 0;
 	if (isCurrentlyAwaitingData()) 
 	{
-		fDurationInMicroseconds = 0;
-		fFrameSize = 0;
-
-		pthread_mutex_lock (&m_mutex);
-		isQueueEmpty = m_captureQueue.empty();
-		pthread_mutex_unlock (&m_mutex);
-		
-		//if (m_captureQueue.empty())
-		if(isQueueEmpty)
+		Frame * frame = NULL;
+		pthread_mutex_lock(&m_mutex);
+		if (!m_captureQueue.empty())
 		{
-			//LOG(DEBUG) << "Queue is empty \n";		
+			frame = m_captureQueue.front();
+			m_captureQueue.pop_front();
 		}
-		else
+		pthread_mutex_unlock(&m_mutex);
+
+		if (frame != NULL)
 		{				
 			gettimeofday(&fPresentationTime, NULL);
-
-			pthread_mutex_lock (&m_mutex);		
-
-			Frame * frame = m_captureQueue.front();
-			m_captureQueue.pop_front();
-
-			pthread_mutex_unlock (&m_mutex);
-	
 			m_out.notify(fPresentationTime.tv_sec, frame->m_size);
-			if (frame->m_size > fMaxSize) 
+
+			fDurationInMicroseconds = 0;
+			if ((unsigned)frame->m_size > fMaxSize) 
 			{
 				fFrameSize = fMaxSize;
 				fNumTruncatedBytes = frame->m_size - fMaxSize;
@@ -133,18 +123,15 @@ void AlsaDeviceSource::deliverFrame()
 			else 
 			{
 				fFrameSize = frame->m_size;
+				fNumTruncatedBytes = 0;
 			}
-			timeval diff;
-			timersub(&fPresentationTime,&(frame->m_timestamp),&diff);
-
-			//LOG(DEBUG) << "deliverFrame\ttimestamp:" << fPresentationTime.tv_sec << "." << fPresentationTime.tv_usec << "\tsize:" << fFrameSize <<"\tdiff" <<  (diff.tv_sec*1000+diff.tv_usec/1000) << "ms\tqueue:" << m_captureQueue.size();		
 			
 			memcpy(fTo, frame->m_buffer, fFrameSize);
 			delete frame;
+
+			// send Frame to the consumer
+			FramedSource::afterGetting(this);
 		}
-		
-		// send Frame to the consumer
-		FramedSource::afterGetting(this);			
 	}
 }
 	

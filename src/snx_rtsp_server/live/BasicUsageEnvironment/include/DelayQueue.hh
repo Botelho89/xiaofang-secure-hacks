@@ -27,7 +27,7 @@ along with this library; if not, write to the Free Software Foundation, Inc.,
 #ifdef TIME_BASE
 typedef TIME_BASE time_base_seconds;
 #else
-typedef long time_base_seconds;
+typedef time_t time_base_seconds;
 #endif
 
 ///// A "Timeval" can be either an absolute time, or a time interval /////
@@ -75,10 +75,10 @@ protected:
 
 private:
   time_base_seconds& secs() {
-    return (time_base_seconds&)fTv.tv_sec;
+    return fTv.tv_sec;
   }
   time_base_seconds& usecs() {
-    return (time_base_seconds&)fTv.tv_usec;
+    return fTv.tv_usec;
   }
 
   struct timeval fTv;

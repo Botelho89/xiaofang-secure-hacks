@@ -129,7 +129,6 @@ void * snx98_avplay_read(void *arg)
 	} // while(1)
 
 	ret = 0;
-finally:
 	destory_playing(avinfo->play_source);
 #if DEBUG
 	fclose(avinfo->videofile);
@@ -262,13 +261,13 @@ int snx986_avplay_open (struct snx_avplay_info *avinfo)
 	video_pre_buffer = init_av_buffer(VIDEO_PRE_BUFFER_SIZE, USED_VIDEO_PRE_BUF_NUM, MAX_VIDEO_PRE_BUF_NUM);
 	if(video_pre_buffer == NULL){
 		fprintf(stderr, "Video pre buffer init error\n");
-		return NULL;
+		return -1;
 	}
 
 	audio_pre_buffer = init_av_buffer(AUDIO_PRE_BUFFER_SIZE, USED_AUDIO_PRE_BUF_NUM, MAX_AUDIO_PRE_BUF_NUM);
 	if(audio_pre_buffer == NULL){
 		fprintf(stderr," Audio pre buffer init error\n");
-		return NULL;
+		return -1;
 	}
 #endif
 	return 0;

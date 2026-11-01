@@ -2,7 +2,6 @@
 
 
 av_buffer *init_av_buffer(int buf_size,int need_num, int max_node_num){
-	int i;
 	av_buffer *buffer = (av_buffer *)malloc(sizeof(av_buffer));
 	if(buffer == NULL){
 		printf("cannot get memory for buffer in init_av_buffer\n");
@@ -112,7 +111,6 @@ int write_buffer_data(av_buffer *buffer, char *data, int size){
 
 int read_buffer_data(av_buffer *buffer, char **data, int *size){
 	av_buffer *buf = buffer;
-	int i;
 	//int read_pos = buf->read_pos;
 	if(buffer){
 		if(buf->polling_once == 0)

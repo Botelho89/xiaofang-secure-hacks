@@ -119,7 +119,8 @@ struct snx_v4l2_video* createVideoCapure(const V4L2DeviceParameters & param)
 
 		m_fd->m2m->bit_rate = param.m_bitrate << 10; //(Kbps)
 
-		strcpy(m_fd->m2m->codec_dev, param.m_devName.c_str());
+		strncpy(m_fd->m2m->codec_dev, param.m_devName.c_str(), sizeof(m_fd->m2m->codec_dev) - 1);
+		m_fd->m2m->codec_dev[sizeof(m_fd->m2m->codec_dev) - 1] = '\0';
 
 #if defined(CONFIG_SYSTEM_PLATFORM_ST58660FPGA) || defined(CONFIG_SYSTEM_PLATFORM_SN98660)
 		if (m_fd->m2m->codec_fmt  == V4L2_PIX_FMT_H264) {
@@ -148,7 +149,8 @@ struct snx_avplay_info* createVideoPlay(V4L2DeviceParameters & param)
 
 
 	if (m_fd) {
-		strcpy(m_fd->filename, param.m_devName.c_str());
+		strncpy(m_fd->filename, param.m_devName.c_str(), sizeof(m_fd->filename) - 1);
+		m_fd->filename[sizeof(m_fd->filename) - 1] = '\0';
 		snx986_avplay_open(m_fd);
 #if 1
 		param.m_width = m_fd->width;
@@ -450,15 +452,15 @@ int main(int argc, char** argv)
 	}
  
     if(!userpass.empty()) { 
-      int ind = userpass.find(":");
+      size_t ind = userpass.find(":");
       
-      if(ind == -1) {
+      if(ind == std::string::npos) {
           std::cout << "missing password" << std::endl;
           exit(1);
       }
       
       user = userpass.substr(0, ind);
-      pass = userpass.substr(ind+1, -1); 
+      pass = userpass.substr(ind+1); 
 
       authDB = new UserAuthenticationDatabase;
       authDB->addUserRecord(user.c_str(), pass.c_str()); // replace these with real strings
@@ -468,8 +470,8 @@ int main(int argc, char** argv)
 	scheduler = BasicTaskScheduler::createNew();
 	env = BasicUsageEnvironment::createNew(*scheduler);	
 	
-	// create RTSP server
-	rtspServer = RTSPServer::createNew(*env, rtspPort, authDB);
+	// create RTSP server (0 reclamationTestSeconds to avoid premature session timeouts on embedded Linux)
+	rtspServer = RTSPServer::createNew(*env, rtspPort, authDB, 0);
 	if (rtspServer == NULL) 
 	{
 		//LOG(ERROR) << "Failed to create RTSP server: " << env->getResultMsg();

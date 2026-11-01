@@ -93,9 +93,10 @@ int video_set_framerate(int dev, int framerate, unsigned int *MaxPayloadTransfer
 		return ret;
 	}
 
-    //yiling: get MaxPayloadTransferSize from sonix driver
-    if(MaxPayloadTransferSize)
-        *MaxPayloadTransferSize = parm.parm.capture.reserved[0];
+	//yiling: get MaxPayloadTransferSize from sonix driver
+	if (MaxPayloadTransferSize) {
+		*MaxPayloadTransferSize = parm.parm.capture.reserved[0];
+	}
 
 	ret = ioctl(dev, VIDIOC_G_PARM, &parm);
 	if (ret < 0) {
@@ -117,7 +118,6 @@ void * snx_uvc_read(void *arg)
 	int ret;
 	int fps_debug= 1;
 	int keyFrame = 0;
-  int fifo_fd = open("/mnt/264_mjpeg", O_RDWR | O_NONBLOCK | O_CREAT);
 
 	if(m2m->m2m) {
 		ret = snx_isp_start(m2m);
@@ -149,23 +149,25 @@ void * snx_uvc_read(void *arg)
       if(m2m->codec_fmt == V4L2_PIX_FMT_H264) {
 			 if (m2m->cap_bytesused & 0x0000000FL) {
 				size_t concat_bytes = 0x10L - (m2m->cap_bytesused & 0x0000000FL);
-				memset(m2m->isp_buffers[m2m->isp_index].start + m2m->cap_bytesused, 0, concat_bytes);
+				memset((char *)m2m->isp_buffers[m2m->isp_index].start + m2m->cap_bytesused, 0, concat_bytes);
 				m2m->cap_bytesused += concat_bytes;
 			 }
 
 
-			 if(*(char *)(m2m->isp_buffers[m2m->isp_index].start + 4) == 0x67)
+			 if(*((char *)m2m->isp_buffers[m2m->isp_index].start + 4) == 0x67)
 				keyFrame = 1;
 			 else
 				keyFrame = 0;
       }
+			struct timeval tv;
+			tv.tv_sec = m2m->timestamp.tv_sec;
+			tv.tv_usec = m2m->timestamp.tv_usec;
 			if (video->cb) {
 				//printf("dispatching to %p: %d bytes"
 				//		, video->cb, m2m->cap_bytesused);
-				(*video->cb)(video, &(m2m->timestamp), m2m->isp_buffers[m2m->isp_index].start,
+				(*video->cb)(video, &tv, m2m->isp_buffers[m2m->isp_index].start,
 						m2m->cap_bytesused, keyFrame);
 			}  
-      write(fifo_fd, m2m->isp_buffers[m2m->isp_index].start , m2m->cap_bytesused); 
       if (video->devicesource) {
 				//printf("dispatching to %p: %d bytes"
 				//		, video->cb, m2m->cap_bytesused); 
@@ -174,7 +176,7 @@ void * snx_uvc_read(void *arg)
 		    }
   
         
-				video->devicesource->videocallback(&(m2m->timestamp), m2m->isp_buffers[m2m->isp_index].start,
+				video->devicesource->videocallback(&tv, m2m->isp_buffers[m2m->isp_index].start,
 						m2m->cap_bytesused, keyFrame);
    
 			}
@@ -212,9 +214,6 @@ void * snx98600_video_read(void *arg)
 	int ret;
 	int fps_debug= 1;
 	int keyFrame = 0;
-	//int fifo_fd = open("/mnt/264_fifo", O_RDWR | O_NONBLOCK | O_CREAT);
- 
-	unsigned long long period=0;
 
 //	int md_recover;
 	if(m2m->m2m) {
@@ -242,7 +241,6 @@ void * snx98600_video_read(void *arg)
 		if(m2m->cap_bytesused != 0) {
 			gettimeofday(&tv,NULL);
 			video->end_t = tv.tv_sec * 1000000 + tv.tv_usec;
-			period = video->end_t - video->start_t;
 			video->real_fps++;
 			video->real_bps += m2m->cap_bytesused;
 
@@ -260,6 +258,7 @@ void * snx98600_video_read(void *arg)
 			}
 #if TIME_DEBUG	
 			if (fps_debug != 0) {
+				unsigned long long period = video->end_t - video->start_t;
 				if (period >= 1000000) {
 					
 					printf("snx_record %d x %d Real fps = %d, %lld Kbps )\n"
@@ -276,10 +275,13 @@ void * snx98600_video_read(void *arg)
 			}
 #endif
       
+			struct timeval tv;
+			tv.tv_sec = m2m->timestamp.tv_sec;
+			tv.tv_usec = m2m->timestamp.tv_usec;
 			if (video->cb) {
 				//printf("dispatching to %p: %d bytes"
 				//		, video->cb, m2m->cap_bytesused);
-				(*video->cb)(video, &(m2m->timestamp), m2m->cap_buffers[m2m->cap_index].start,
+				(*video->cb)(video, &tv, m2m->cap_buffers[m2m->cap_index].start,
 						m2m->cap_bytesused, keyFrame); 
 			}
       
@@ -292,7 +294,7 @@ void * snx98600_video_read(void *arg)
 			     break;
 		    }
  
-				video->devicesource->videocallback(&(m2m->timestamp), m2m->cap_buffers[m2m->cap_index].start,
+				video->devicesource->videocallback(&tv, m2m->cap_buffers[m2m->cap_index].start,
 						m2m->cap_bytesused, keyFrame);
 
 			}
@@ -388,7 +390,6 @@ finally:
 int snx98600_video_open(snx_v4l2_video *video, void *cbarg)
 {
 	int ret = 0;
-	int bitrate;
 	struct snx_m2m *m2m = video->m2m;
 	struct snx_rc *rate_ctl = video->rate_ctl;
 

@@ -281,7 +281,7 @@ char* ServerMediaSession::generateSDPDescription() {
 
     // Generate the SDP prefix (session-level lines):
     snprintf(sdp, sdpLength, sdpPrefixFmt,
-	     fCreationTime.tv_sec, fCreationTime.tv_usec, // o= <session id>
+	     (long)fCreationTime.tv_sec, (long)fCreationTime.tv_usec, // o= <session id>
 	     1, // o= <version> // (needs to change if params are modified)
 	     ipAddressStr.val(), // o= <address>
 	     fDescriptionSDPString, // s= <description>

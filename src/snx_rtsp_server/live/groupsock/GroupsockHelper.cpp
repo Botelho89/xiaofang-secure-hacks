@@ -27,9 +27,17 @@ extern "C" int initializeWinsockIfNecessary();
 #include <stdarg.h>
 #include <time.h>
 #include <fcntl.h>
+#include <net/if.h>
+#include <sys/ioctl.h>
 #define initializeWinsockIfNecessary() 1
 #endif
 #include <stdio.h>
+
+// Undefine SO_REUSEPORT: Linux 2.6.35 (camera kernel) does not support SO_REUSEPORT.
+// Trying to set it causes setsockopt to fail and Groupsock to abort.
+#ifdef SO_REUSEPORT
+#undef SO_REUSEPORT
+#endif
 
 // By default, use INADDR_ANY for the sending and receiving interfaces:
 netAddressBits SendingInterfaceAddr = INADDR_ANY;
@@ -586,6 +594,27 @@ netAddressBits ourIPAddress(UsageEnvironment& env) {
     // Hack: If we were told to receive on a specific interface address, then 
     // define this to be our ip address:
     ourAddress = ReceivingInterfaceAddr;
+  }
+
+  if (ourAddress == 0) {
+    // Check local interfaces directly via SIOCGIFADDR (wlan0, eth0, ra0)
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd >= 0) {
+      struct ifreq ifr;
+      const char *ifnames[] = { "wlan0", "eth0", "ra0", NULL };
+      for (int i = 0; ifnames[i]; ++i) {
+        memset(&ifr, 0, sizeof(ifr));
+        strncpy(ifr.ifr_name, ifnames[i], IFNAMSIZ - 1);
+        if (ioctl(fd, SIOCGIFADDR, &ifr) == 0) {
+          struct sockaddr_in *sa = (struct sockaddr_in *)&ifr.ifr_addr;
+          if (sa->sin_addr.s_addr != 0 && sa->sin_addr.s_addr != htonl(INADDR_LOOPBACK)) {
+            ourAddress = sa->sin_addr.s_addr;
+            break;
+          }
+        }
+      }
+      close(fd);
+    }
   }
 
   if (ourAddress == 0) {

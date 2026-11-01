@@ -142,8 +142,10 @@ MulticastServerMediaSubsession* MulticastServerMediaSubsession::createNew(UsageE
 	// Create 'RTCP instance'
 	const unsigned maxCNAMElen = 100;
 	unsigned char CNAME[maxCNAMElen+1];
-	gethostname((char*)CNAME, maxCNAMElen);
-	CNAME[maxCNAMElen] = 'SONiX Camera\0'; 
+	if (gethostname((char*)CNAME, maxCNAMElen) != 0 || CNAME[0] == '\0') {
+		strncpy((char*)CNAME, "SONiX Camera", maxCNAMElen);
+	}
+	CNAME[maxCNAMElen] = '\0'; 
 	RTCPInstance* rtcpInstance = RTCPInstance::createNew(env, rtcpGroupsock,  500, CNAME, videoSink, NULL);
 
 	// Start Playing the Sink
@@ -178,8 +180,13 @@ UnicastServerMediaSubsession* UnicastServerMediaSubsession::createNew(UsageEnvir
 					
 FramedSource* UnicastServerMediaSubsession::createNewStreamSource(unsigned clientSessionId, unsigned& estBitrate)
 {
+	(void)clientSessionId;
+	if (m_format == WA_PCMA || m_format == WA_PCMU) {
+		estBitrate = 64; // 64 kbps for G.711 ALaw/uLaw
+	} else {
+		estBitrate = m_params.m_bitrate ? m_params.m_bitrate : 2048;
+	}
 	FramedSource* source = m_replicator->createStreamReplica();
-	//printf("UnicastServerMediaSubsession::createNewStreamSource\n");
 	return createSource(envir(), source, m_format, m_params);
 }
 

@@ -1591,8 +1591,9 @@ void RTSPServer::RTSPClientSession
     Port clientRTPPort(clientRTPPortNum);
     Port clientRTCPPort(clientRTCPPortNum);
     
-    // Next, check whether a "Range:" or "x-playNow:" header is present in the request.
-    // This isn't legal, but some clients do this to combine "SETUP" and "PLAY":
+    // Do not auto-stream after SETUP to prevent false positives with pipelined PLAY requests
+    fStreamAfterSETUP = False;
+#if 0
     double rangeStart = 0.0, rangeEnd = 0.0;
     char* absStart = NULL; char* absEnd = NULL;
     Boolean startTimeIsNow;
@@ -1604,6 +1605,7 @@ void RTSPServer::RTSPClientSession
     } else {
       fStreamAfterSETUP = False;
     }
+#endif
     
     // Then, get server parameters from the 'subsession':
     int tcpSocketNum = streamingMode == RTP_TCP ? ourClientConnection->fClientOutputSocket : -1;

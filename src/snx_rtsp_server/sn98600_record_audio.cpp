@@ -187,22 +187,21 @@ finally:
 
 int snx98600_record_audio_stop(struct sonix_audio *audio)
 {
-	int rc;
+	int rc = 0;
 
 	if (!audio) {
-		rc = EINVAL;
+		rc = -EINVAL;
 		__ERR_MSG("null argument\n");
 		goto finally;
 	}
 
 	if (audio->pcm == NULL) {
-		rc = EPERM;
+		rc = -EPERM;
 		__ERR_MSG("not open\n");
 		goto finally;
 	}
 
 	if (!audio->started) {
-		rc = EPERM;
 		__ERR_MSG("already stopped\n");
 		return 0;
 	}
@@ -215,7 +214,7 @@ int snx98600_record_audio_stop(struct sonix_audio *audio)
 	audio->started = 0;
 	
 finally:
-	return 0;
+	return rc;
 }
 
 static int snx98600_record_audio_destory_thread(struct sonix_audio *audio)
@@ -293,7 +292,7 @@ static void *audio_record_thr_func(void *arg)
 
 		//fprintf(stderr, "frame_cnt =%d \n", frame_cnt);
 		
-		while(frame_cnt > 0)
+		while(frame_cnt > 0 && !thread_exit)
 		{
 			rc = snd_pcm_readi(audio->pcm, pdata, frame_cnt);
 			if(rc <= 0)
@@ -302,15 +301,16 @@ static void *audio_record_thr_func(void *arg)
 				{
 					__ERR_MSG("Audio record buffer overrun!\n");
 					snd_pcm_prepare(audio->pcm);
-
 				}
 				else if(rc == -EAGAIN)
 				{
-					usleep(100);
+					usleep(1000);
 				}
 				else
 				{
-					__ERR_MSG("Audio record error:%s\n", snd_strerror(rc));
+					__ERR_MSG("Audio record error: %s\n", snd_strerror(rc));
+					usleep(5000);
+					break;
 				}
 			}
 			else
@@ -319,13 +319,14 @@ static void *audio_record_thr_func(void *arg)
 				frame_cnt -= rc;
 			}
 		}
-		if(audio->cb)
+		if(!thread_exit && audio->cb)
 			(*audio->cb)(audio, &tv, (void *)audio->codec_pcm_buf, audio->codec_pcm_buf_len, NULL);
 
-		if(audio->devicesource)
+		if(!thread_exit && audio->devicesource)
 			audio->devicesource->audiocallback(&tv, (void *)audio->codec_pcm_buf, audio->codec_pcm_buf_len, NULL);
 	}
-	
+
+	return NULL;
 }
 
 
@@ -366,7 +367,7 @@ finally:
 
 }
 
-struct sonix_audio *snx98600_record_audio_new(char *filename, sonix_audio_cb cb, void *cbarg)
+struct sonix_audio *snx98600_record_audio_new(const char *filename, sonix_audio_cb cb, void *cbarg)
 {
 	int rc = 0;
 	struct sonix_audio *audio;
