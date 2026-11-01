@@ -67,11 +67,18 @@ EOF
   fi
 fi
 
-# Read current Wi-Fi status
-CUR_SSID="$(iwconfig wlan0 2>/dev/null | grep 'ESSID:' | cut -d'"' -f2)"
-CUR_AP="$(iwconfig wlan0 2>/dev/null | grep -o 'Access Point: [0-9A-Fa-f:]*' | awk '{print $3}')"
-CUR_QUAL="$(iwconfig wlan0 2>/dev/null | grep -o 'Link Quality=[0-9/]*' | cut -d'=' -f2)"
-CUR_SIG="$(iwconfig wlan0 2>/dev/null | grep -o 'Signal level=[0-9/a-zA-Z -]*' | cut -d'=' -f2)"
+# Read current Wi-Fi status (prefer procfs to avoid kernel log noise)
+if [ -r /proc/net/rtl8188eu/wlan0/ap_info ]; then
+  CUR_SSID="$(grep '^SSID=' /proc/net/rtl8188eu/wlan0/ap_info 2>/dev/null | cut -d= -f2-)"
+  CUR_AP="$(grep "^sta's macaddr:" /proc/net/rtl8188eu/wlan0/ap_info 2>/dev/null | cut -d: -f2-)"
+  CUR_QUAL="$(grep '^signal_qual:' /proc/net/rtl8188eu/wlan0/rx_signal 2>/dev/null | cut -d: -f2)% (RSSI $(grep '^rssi:' /proc/net/rtl8188eu/wlan0/rx_signal 2>/dev/null | cut -d: -f2) dBm)"
+  CUR_SIG="$(grep '^signal_strength:' /proc/net/rtl8188eu/wlan0/rx_signal 2>/dev/null | cut -d: -f2)%"
+else
+  CUR_SSID="$(iwconfig wlan0 2>/dev/null | grep 'ESSID:' | cut -d'"' -f2)"
+  CUR_AP="$(iwconfig wlan0 2>/dev/null | grep -o 'Access Point: [0-9A-Fa-f:]*' | awk '{print $3}')"
+  CUR_QUAL="$(iwconfig wlan0 2>/dev/null | grep -o 'Link Quality=[0-9/]*' | cut -d'=' -f2)"
+  CUR_SIG="$(iwconfig wlan0 2>/dev/null | grep -o 'Signal level=[0-9/a-zA-Z -]*' | cut -d'=' -f2)"
+fi
 CUR_IP="$(ifconfig wlan0 2>/dev/null | grep 'inet addr:' | cut -d: -f2 | awk '{print $1}')"
 CUR_MASK="$(ifconfig wlan0 2>/dev/null | grep 'Mask:' | cut -d: -f4)"
 CUR_GW="$(route -n 2>/dev/null | awk '$1=="0.0.0.0" {print $2}' | head -n 1)"

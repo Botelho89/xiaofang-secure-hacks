@@ -4,9 +4,7 @@
 # Serial Console (115200 baud, 8N1)
 ttyS0::respawn:/sbin/getty -L ttyS0 115200 vt100
 
-# Logging
-null::sysinit:/sbin/syslogd -n -m 0 &
-null::sysinit:/sbin/klogd -n &
+# Logging (syslogd with 64KB RAM ring buffer is managed in /etc/init.d/rcS)
 
 # Shutdown actions
 ::shutdown:/bin/umount -a -r

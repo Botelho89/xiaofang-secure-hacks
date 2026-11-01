@@ -22,7 +22,8 @@ get_mac_suffix() {
 status() {
   local mode="$(cat "$MODE_FILE" 2>/dev/null || echo 'desconhecido')"
   local cur_ip="$(ifconfig wlan0 2>/dev/null | grep 'inet addr:' | cut -d: -f2 | awk '{print $1}')"
-  local cur_ssid="$(iwconfig wlan0 2>/dev/null | grep 'ESSID:' | cut -d'"' -f2)"
+  local cur_ssid="$(grep '^SSID=' /proc/net/rtl8188eu/wlan0/ap_info 2>/dev/null | cut -d= -f2-)"
+  [ -z "$cur_ssid" ] && cur_ssid="$(iwconfig wlan0 2>/dev/null | grep 'ESSID:' | cut -d'"' -f2)"
   
   if [ -z "$cur_ip" ]; then
     echo "Rede offline (sem IP atribuido)"
@@ -116,7 +117,7 @@ start_client() {
   stop
   sleep 1
   
-  # Inicia piscar em Laranja indicando tentativa de conexão em andamento
+  # Inicia piscar em Laranja indicando tentativa de conexao em andamento
   fang-led blink-start orange 250 2>/dev/null &
 
   ifconfig lo up 2>/dev/null
@@ -124,42 +125,57 @@ start_client() {
   
   wpa_supplicant -B -i wlan0 -c "$CONF_FILE" -P "$PIDFILE"
   
-  # Tenta obter endereço IP via DHCP por até 25 segundos (5 tentativas de 5s)
+  # Aguarda associacao Wi-Fi (link status RUNNING) por ate 10 segundos
+  net_log "[CLIENT] Aguardando autenticacao com roteador Wi-Fi..."
+  local assoc_wait=0
+  while [ "$assoc_wait" -lt 10 ]; do
+    if ifconfig wlan0 2>/dev/null | grep -q "RUNNING"; then
+      break
+    fi
+    sleep 1
+    assoc_wait=$((assoc_wait + 1))
+  done
+
+  # Inicia DHCP client em background (-b) para que nunca desista se o roteador demorar
   net_log "[CLIENT] Solicitando IP via DHCP (udhcpc)..."
-  udhcpc -i wlan0 -n -t 5 -T 4 -q -s "$SCRIPT_DHCP"
+  udhcpc -i wlan0 -b -p /var/run/udhcpc.pid -s "$SCRIPT_DHCP" >/dev/null 2>&1
   
-  local cur_ip="$(ifconfig wlan0 2>/dev/null | grep 'inet addr:' | cut -d: -f2 | awk '{print $1}')"
+  # Aguarda ate 15 segundos para verificar se ja obteve o IP
+  local wait_ip=0
+  local cur_ip=""
+  while [ "$wait_ip" -lt 15 ]; do
+    cur_ip="$(ifconfig wlan0 2>/dev/null | grep 'inet addr:' | cut -d: -f2 | awk '{print $1}')"
+    if [ -n "$cur_ip" ] && [ "$cur_ip" != "192.168.4.1" ]; then
+      break
+    fi
+    sleep 1
+    wait_ip=$((wait_ip + 1))
+  done
+
   if [ -n "$cur_ip" ] && [ "$cur_ip" != "192.168.4.1" ]; then
-    # Conexão estabelecida: para o piscar e fixa LED em Azul
-    fang-led blink-stop 2>/dev/null || true
-    fang-led on blue 2>/dev/null || true
-    net_log "[CLIENT] Conexao Wi-Fi estabelecida com sucesso! IP: $cur_ip (LED: Azul fixo)"
-    echo "client" > "$MODE_FILE"
-    # Mantém daemon de DHCP rodando em segundo plano para renovação de leases
-    udhcpc -i wlan0 -b -p /var/run/udhcpc.pid -s "$SCRIPT_DHCP" >/dev/null 2>&1
-    return 0
-  else
-    # Falha: interrompe o piscar e sinaliza em Laranja fixo
+    # Conexao estabelecida: encerra o piscar e fixa LED em Laranja
     fang-led blink-stop 2>/dev/null || true
     fang-led on orange 2>/dev/null || true
-    net_log "[-] [CLIENT] Falha: Nenhum IP recebido via DHCP no tempo limite."
-    return 1
+    net_log "[CLIENT] Conexao Wi-Fi estabelecida com sucesso! IP: $cur_ip (LED: Laranja fixo)"
+    echo "client" > "$MODE_FILE"
+    return 0
+  else
+    # Ainda sem IP: mantem o DHCP rodando em background e sinaliza em Laranja
+    net_log "[-] [CLIENT] IP ainda nao concedido. DHCP continuara tentando em background..."
+    return 0
   fi
 }
 
 start() {
-  # 1. Se o arquivo wpa_supplicant.conf contiver o placeholder padrão ou não existir, ativa direto o AP
+  # 1. Se o arquivo wpa_supplicant.conf contiver o placeholder padrao ou nao existir, ativa direto o AP
   if [ ! -f "$CONF_FILE" ] || grep -q "SUA_REDE_WIFI" "$CONF_FILE" 2>/dev/null; then
     echo "[!] Nenhuma rede Wi-Fi valida configurada em $CONF_FILE."
     start_ap
     return
   fi
 
-  # 2. Tenta conectar como cliente no roteador configurado
-  if ! start_client; then
-    echo "[!] Conexao como cliente falhou ou roteador inacessivel. Acionando Fallback..."
-    start_ap
-  fi
+  # 2. Conecta como cliente no roteador configurado
+  start_client
 }
 
 case "$1" in

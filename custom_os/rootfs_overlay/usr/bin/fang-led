@@ -4,8 +4,9 @@
 # ==============================================================================
 # Suporta:
 # - Cores: blue (azul), orange/yellow (laranja/amarelo)
-# - Estados: on, off, blink, blink-start (background), blink-stop, status, probe-all
-# - Ajuste de frequência/delay (ms ou Hz) e contagem de piscadas
+# - Comandos: on, off, blink, blink-start (background), blink-stop, status, probe-all
+# - Ajuste flexível de frequência/delay (ms ou Hz) e contagem de piscadas
+# - Suporte tanto a argumentos posicionais quanto a flags (-c, -n, -d, -f)
 # ==============================================================================
 
 CONF_FILE="/etc/fang_led.conf"
@@ -13,15 +14,31 @@ BLINK_PIDFILE="/var/run/fang-led-blink.pid"
 
 # Configuração padrão de pinos de hardware (Sonix SN98600)
 # Pode ser customizado criando /etc/fang_led.conf
-PIN_ORANGE=3     # GPIO 3 (Nativo XiaoFang - LED Laranja)
-PIN_BLUE=1       # PWM 1 / GPIO 1 (LED Azul)
+PIN_ORANGE_TYPE="gpio"
+PIN_ORANGE_NUM=3
+PIN_ORANGE_ACTIVE=0    # Nível para ACENDER: 0 = LOW / GND ativo
+
+PIN_BLUE_TYPE="gpio"
+PIN_BLUE_NUM=4
+PIN_BLUE_ACTIVE=0      # Nível para ACENDER: 0 = LOW / GND ativo (pino 4)
+
 [ -f "$CONF_FILE" ] && . "$CONF_FILE"
 
 ensure_gpio() {
   local p="$1"
-  if [ -d /sys/class/gpio ] && [ ! -d "/sys/class/gpio/gpio${p}" ]; then
-    echo "$p" > /sys/class/gpio/export 2>/dev/null
-    echo out > "/sys/class/gpio/gpio${p}/direction" 2>/dev/null
+  [ -z "$p" ] && return
+  # Proteção de Hardware: permitir os pinos de LED do chassi XiaoFang (3=Laranja, 4=Azul)
+  [ "$p" != "3" ] && [ "$p" != "4" ] && return
+  if [ -d /sys/class/gpio ]; then
+    if [ ! -d "/sys/class/gpio/gpio${p}" ]; then
+      echo "$p" > /sys/class/gpio/export 2>/dev/null
+    fi
+    if [ -d "/sys/class/gpio/gpio${p}" ]; then
+      local dir="$(cat "/sys/class/gpio/gpio${p}/direction" 2>/dev/null)"
+      if [ "$dir" != "out" ]; then
+        echo out > "/sys/class/gpio/gpio${p}/direction" 2>/dev/null
+      fi
+    fi
   fi
 }
 
@@ -31,8 +48,8 @@ raw_gpio_write() {
   ensure_gpio "$pin"
   if [ -w "/sys/class/gpio/gpio${pin}/value" ]; then
     echo "$val" > "/sys/class/gpio/gpio${pin}/value" 2>/dev/null
+    return 0
   fi
-  # Fallback utilitário nativo Sonix se necessário
   if [ -x /usr/bin/gpio_led ]; then
     /usr/bin/gpio_led -n "$pin" -m 1 -v "$val" >/dev/null 2>&1
   fi
@@ -46,66 +63,124 @@ raw_pwm_write() {
   fi
 }
 
+raw_ms1_write() {
+  local pin="$1"
+  local val="$2"
+  if [ -x /usr/bin/gpio_ms1 ]; then
+    /usr/bin/gpio_ms1 -n "$pin" -m 1 -v "$val" >/dev/null 2>&1
+  fi
+}
+
+raw_aud_write() {
+  local pin="$1"
+  local val="$2"
+  if [ -x /usr/bin/gpio_aud ]; then
+    /usr/bin/gpio_aud write 1 "$pin" "$val" >/dev/null 2>&1
+  fi
+}
+
+hw_set_pin() {
+  local type="$1"
+  local pin="$2"
+  local val="$3"
+  [ "$type" = "none" ] || [ -z "$pin" ] && return 0
+  case "$type" in
+    gpio)
+      raw_gpio_write "$pin" "$val"
+      ;;
+    pwm)
+      raw_pwm_write "$pin" "$val"
+      ;;
+    ms1)
+      raw_ms1_write "$pin" "$val"
+      ;;
+    aud)
+      raw_aud_write "$pin" "$val"
+      ;;
+    *)
+      raw_gpio_write "$pin" "$val"
+      ;;
+  esac
+}
+
 led_on() {
   local color="${1:-blue}"
   case "$color" in
     blue|azul)
-      # Ativa pino azul (PWM 1 / GPIO 3 estado alto / GPIO 1)
-      raw_gpio_write "$PIN_ORANGE" 1 2>/dev/null
-      raw_gpio_write "$PIN_BLUE" 1 2>/dev/null
-      raw_pwm_write 1 1 2>/dev/null
+      # Acende Azul (e garante que Laranja não dispute visualmente)
+      hw_set_pin "$PIN_BLUE_TYPE" "$PIN_BLUE_NUM" "$PIN_BLUE_ACTIVE"
+      # Inverso de PIN_ORANGE_ACTIVE para apagar laranja
+      local off_orange=1
+      [ "$PIN_ORANGE_ACTIVE" = "1" ] && off_orange=0
+      hw_set_pin "$PIN_ORANGE_TYPE" "$PIN_ORANGE_NUM" "$off_orange"
       ;;
     orange|yellow|laranja|amarelo)
-      # Ativa pino laranja
-      raw_gpio_write "$PIN_ORANGE" 0 2>/dev/null
-      raw_gpio_write "$PIN_BLUE" 0 2>/dev/null
-      raw_pwm_write 1 0 2>/dev/null
+      # Acende Laranja (e garante que Azul esteja apagado)
+      hw_set_pin "$PIN_ORANGE_TYPE" "$PIN_ORANGE_NUM" "$PIN_ORANGE_ACTIVE"
+      local off_blue=1
+      [ "$PIN_BLUE_ACTIVE" = "1" ] && off_blue=0
+      hw_set_pin "$PIN_BLUE_TYPE" "$PIN_BLUE_NUM" "$off_blue"
       ;;
     *)
-      raw_gpio_write "$PIN_ORANGE" 1 2>/dev/null
+      hw_set_pin "$PIN_BLUE_TYPE" "$PIN_BLUE_NUM" "$PIN_BLUE_ACTIVE"
       ;;
   esac
 }
 
 led_off() {
-  local color="$1"
-  if [ "$color" = "blue" ] || [ "$color" = "azul" ]; then
-    raw_gpio_write "$PIN_BLUE" 0 2>/dev/null
-    raw_pwm_write 1 0 2>/dev/null
-    raw_gpio_write "$PIN_ORANGE" 0 2>/dev/null
-  elif [ "$color" = "orange" ] || [ "$color" = "laranja" ]; then
-    raw_gpio_write "$PIN_ORANGE" 1 2>/dev/null
-  else
-    # Desliga tudo
-    raw_gpio_write "$PIN_ORANGE" 0 2>/dev/null
-    raw_gpio_write "$PIN_BLUE" 0 2>/dev/null
-    raw_pwm_write 1 0 2>/dev/null
-    raw_pwm_write 0 0 2>/dev/null
-  fi
+  local color="${1:-all}"
+  case "$color" in
+    blue|azul)
+      local off_blue=1
+      [ "$PIN_BLUE_ACTIVE" = "1" ] && off_blue=0
+      hw_set_pin "$PIN_BLUE_TYPE" "$PIN_BLUE_NUM" "$off_blue"
+      ;;
+    orange|yellow|laranja|amarelo)
+      local off_orange=1
+      [ "$PIN_ORANGE_ACTIVE" = "1" ] && off_orange=0
+      hw_set_pin "$PIN_ORANGE_TYPE" "$PIN_ORANGE_NUM" "$off_orange"
+      ;;
+    all|*)
+      local off_orange=1
+      [ "$PIN_ORANGE_ACTIVE" = "1" ] && off_orange=0
+      local off_blue=1
+      [ "$PIN_BLUE_ACTIVE" = "1" ] && off_blue=0
+      hw_set_pin "$PIN_ORANGE_TYPE" "$PIN_ORANGE_NUM" "$off_orange"
+      hw_set_pin "$PIN_BLUE_TYPE" "$PIN_BLUE_NUM" "$off_blue"
+      ;;
+  esac
 }
 
 stop_blinker() {
   if [ -f "$BLINK_PIDFILE" ]; then
     local bpid="$(cat "$BLINK_PIDFILE" 2>/dev/null)"
-    [ -n "$bpid" ] && kill "$bpid" 2>/dev/null
+    if [ -n "$bpid" ] && kill -0 "$bpid" 2>/dev/null; then
+      kill "$bpid" 2>/dev/null
+      wait "$bpid" 2>/dev/null || true
+    fi
     rm -f "$BLINK_PIDFILE" 2>/dev/null
   fi
 }
 
-# Pisca síncrono ou assíncrono com timing exato
+parse_delay() {
+  local input="$1"
+  case "$input" in
+    *hz|*Hz)
+      local hz="${input%[hH][zZ]}"
+      if [ -n "$hz" ] && [ "$hz" -gt 0 ] 2>/dev/null; then
+        echo $(( 500 / hz ))
+        return
+      fi
+      ;;
+  esac
+  echo "${input:-200}"
+}
+
 do_blink() {
   local color="${1:-blue}"
   local count="${2:-6}"
-  local delay_ms="${3:-200}"
-
-  # Se delay fornecido em Hz (ex: 5hz -> 100ms)
-  case "$delay_ms" in
-    *hz|*Hz)
-      local hz="${delay_ms%[hH][zZ]}"
-      [ "$hz" -gt 0 ] 2>/dev/null && delay_ms=$(( 500 / hz )) || delay_ms=200
-      ;;
-  esac
-
+  local raw_delay="${3:-200}"
+  local delay_ms="$(parse_delay "$raw_delay")"
   local delay_us=$(( delay_ms * 1000 ))
 
   i=0
@@ -120,13 +195,13 @@ do_blink() {
 
 start_blinker_bg() {
   local color="${1:-orange}"
-  local delay_ms="${2:-250}"
+  local raw_delay="${2:-250}"
+  local delay_ms="$(parse_delay "$raw_delay")"
+  local delay_us=$(( delay_ms * 1000 ))
   stop_blinker
 
   (
-    echo "$$" > "$BLINK_PIDFILE"
     trap 'exit 0' TERM INT QUIT
-    local delay_us=$(( delay_ms * 1000 ))
     while true; do
       led_on "$color"
       usleep "$delay_us" 2>/dev/null || sleep 1
@@ -134,116 +209,135 @@ start_blinker_bg() {
       usleep "$delay_us" 2>/dev/null || sleep 1
     done
   ) &
+  echo "$!" > "$BLINK_PIDFILE"
 }
 
-# Varredura interativa para mapear exatamente os pinos físicos da câmera
 probe_all() {
   echo "=========================================================="
-  echo " XiaoFang LED Hardware Probe (Mapeador de Pinos e Cores)"
+  echo " XiaoFang LED Hardware Probe (Varredura de Pinos)"
   echo "=========================================================="
-  echo "Observe atentamente o LED na traseira da câmera..."
+  echo "Observe atentamente os LEDs (Azul e Laranja) na traseira."
+  echo "Cada teste ficara ativo por 2 segundos."
   echo ""
 
-  test_step() {
-    local desc="$1"
-    local action="$2"
-    echo "[PROBE] -> $desc..."
-    eval "$action"
+  test_pin() {
+    local label="$1"
+    local cmd="$2"
+    printf "[PROBE %s] Ativando... " "$label"
+    eval "$cmd"
     sleep 2
     led_off all
     sleep 0.5
+    echo "OK"
   }
 
-  test_step "1/8: GPIO 3 = 1" "raw_gpio_write 3 1"
-  test_step "2/8: GPIO 3 = 0" "raw_gpio_write 3 0"
-  test_step "3/8: GPIO 1 = 1" "raw_gpio_write 1 1"
-  test_step "4/8: GPIO 1 = 0" "raw_gpio_write 1 0"
-  test_step "5/8: GPIO 0 = 1" "raw_gpio_write 0 1"
-  test_step "6/8: PWM 1 (-n 1) = 1" "raw_pwm_write 1 1"
-  test_step "7/8: PWM 2 (-n 0) = 1" "raw_pwm_write 0 1"
-  test_step "8/8: AUD_GPIO 1 = 1" "gpio_aud write 1 1 1 2>/dev/null"
+  echo "--- 1. Testando pinos GPIO de LED (/sys/class/gpio) ---"
+  test_pin "GPIO 3 (Laranja) = 0 (Aceso)" "raw_gpio_write 3 0"
+  test_pin "GPIO 3 (Laranja) = 1 (Apagado)" "raw_gpio_write 3 1"
+  test_pin "GPIO 4 (Azul) = 0 (Aceso)" "raw_gpio_write 4 0"
+  test_pin "GPIO 4 (Azul) = 1 (Apagado)" "raw_gpio_write 4 1"
+
+  echo ""
+  echo "--- 2. Testando canais PWM (gpio_led -n) ---"
+  test_pin "PWM 1 (-n 1) = 1" "raw_pwm_write 1 1"
+  test_pin "PWM 2 (-n 0) = 1" "raw_pwm_write 0 1"
+
+  echo ""
+  echo "--- 3. Testando Audio GPIOs (gpio_aud write 1 <pin> 1) ---"
+  test_pin "AUD GPIO 0 = 1" "raw_aud_write 0 1"
+  test_pin "AUD GPIO 1 = 1" "raw_aud_write 1 1"
+  test_pin "AUD GPIO 2 = 1" "raw_aud_write 2 1"
+  test_pin "AUD GPIO 3 = 1" "raw_aud_write 3 1"
+  test_pin "AUD GPIO 4 = 1" "raw_aud_write 4 1"
+
+  echo ""
+  echo "--- 4. Testando pinos MS1 (gpio_ms1 -n <pin> -m 1 -v 1) ---"
+  for p in 1 2 3 4 5 6 7 11 12 13 14; do
+    test_pin "MS1 GPIO $p = 1" "raw_ms1_write $p 1"
+  done
 
   echo ""
   echo "=========================================================="
-  echo "Varredura concluída! Anote qual teste acendeu o LED Azul"
-  echo "e qual acendeu o LED Laranja."
+  echo "Varredura concluida!"
+  echo "Se o LED Azul acendeu em algum teste especifico, anote qual foi"
+  echo "e configure facilmente em /etc/fang_led.conf:"
+  echo "  PIN_BLUE_TYPE=\"<gpio|ms1|pwm|aud>\""
+  echo "  PIN_BLUE_NUM=<numero>"
+  echo "  PIN_BLUE_ACTIVE=<0|1>"
   echo "=========================================================="
 }
 
-# Exibição de Ajuda
 show_help() {
-  cat << EOF
+  cat << 'EOF'
+==============================================================================
+ XiaoFang Secure OS - Utilitário fang-led
+==============================================================================
 Uso: fang-led <comando> [argumentos...]
+     ou: fang-led -c <cor> -n <vezes> -d <ms|hz>
 
 Comandos Básicos:
   on <cor>              Liga o LED especificado (blue | orange)
-  off [cor]             Desliga o LED especificado ou todos
-  status                Exibe o estado dos pinos de LED
+                        Exemplo: fang-led on blue
+  off [cor]             Desliga o LED (blue | orange | all)
+                        Exemplo: fang-led off
 
-Comandos de Piscada:
+Piscadas e Animações:
   blink <cor> <vezes> <ms|hz>
-                        Pisca o LED na cor, contagem e intervalo desejados
+                        Pisca N vezes com intervalo em milissegundos ou Hertz.
                         Exemplo: fang-led blink blue 6 150
-                        Exemplo: fang-led blink orange 10 5hz
+                        Exemplo: fang-led blink orange 10 4hz
 
-  blink-start <cor> <ms> Inicia piscar contínuo em segundo plano (background)
+  blink-start <cor> <ms|hz>
+                        Inicia piscar contínuo em segundo plano (background).
                         Exemplo: fang-led blink-start orange 250
+                        Exemplo: fang-led blink-start blue 2hz
 
-  blink-stop            Interrompe qualquer piscar contínuo ativo em segundo plano
+  blink-stop            Para imediatamente o piscar contínuo em background.
+                        Exemplo: fang-led blink-stop
 
-Ferramentas de Diagnóstico:
-  probe-all             Executa teste interativo de todos os pinos de hardware
-                        para identificar visualmente a cor de cada pino.
+Diagnóstico e Hardware:
+  status                Exibe status dos pinos e se há piscar em background.
+  probe-all             Varre interativamente todos os pinos de hardware
+                        (GPIO, PWM, AUD, MS1) para identificação visual.
 
-Opções com Flags suportadas:
-  fang-led -c blue -n 6 -d 200     (cor: blue, contagem: 6, delay: 200ms)
-  fang-led -c orange -n 10 -f 4hz   (cor: orange, contagem: 10, freq: 4Hz)
+Exemplos com Flags:
+  fang-led -c blue -n 6 -d 150
+  fang-led -c orange -n 10 -f 5hz
+==============================================================================
 EOF
 }
 
-# Parsing flexível de opções com flags (-c, -n, -d, -f)
-if [ "$#" -eq 0 ]; then
-  show_help
+# Tratamento de flags se chamado como: fang-led -c blue -n 6 -d 150
+if [ "$1" = "-c" ] || [ "$1" = "--color" ] || [ "$1" = "-h" ] || [ "$1" = "--help" ]; then
+  OPT_COLOR="blue"
+  OPT_COUNT=6
+  OPT_DELAY=200
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      -c|--color)   OPT_COLOR="$2"; shift 2 ;;
+      -n|--count)   OPT_COUNT="$2"; shift 2 ;;
+      -d|--delay)   OPT_DELAY="$2"; shift 2 ;;
+      -f|--freq)    OPT_DELAY="$2"; shift 2 ;;
+      -h|--help)    show_help; exit 0 ;;
+      *) shift ;;
+    esac
+  done
+  do_blink "$OPT_COLOR" "$OPT_COUNT" "$OPT_DELAY"
   exit 0
 fi
 
-CMD="$1"
-
-# Suporte a flags caso o usuário execute: fang-led -c blue -n 6 -d 200
-OPT_COLOR=""
-OPT_COUNT=""
-OPT_DELAY=""
-
-while [ "$#" -gt 0 ]; do
-  case "$1" in
-    -c|--color)   OPT_COLOR="$2"; shift 2 ;;
-    -n|--count)   OPT_COUNT="$2"; shift 2 ;;
-    -d|--delay)   OPT_DELAY="$2"; shift 2 ;;
-    -f|--freq|-hz) OPT_DELAY="$2"; shift 2 ;;
-    -h|--help)    show_help; exit 0 ;;
-    *)
-      if [ -z "$CMD" ]; then CMD="$1"; fi
-      shift
-      ;;
-  esac
-done
-
-if [ -n "$OPT_COLOR" ] && [ -n "$OPT_COUNT" ]; then
-  do_blink "$OPT_COLOR" "$OPT_COUNT" "${OPT_DELAY:-200}"
-  exit 0
-fi
-
+CMD="${1:-help}"
 case "$CMD" in
   on)
     led_on "${2:-blue}"
     ;;
   off)
-    led_off "$2"
+    led_off "${2:-all}"
     ;;
-  blue|online|client|1)
+  blue|online|client)
     led_on blue
     ;;
-  orange|yellow|ap|setup|boot|0)
+  orange|yellow|ap|setup)
     led_on orange
     ;;
   blink)
@@ -255,18 +349,27 @@ case "$CMD" in
   blink-stop)
     stop_blinker
     ;;
-  probe-all|test-all|sweep)
+  probe-all|probe|test-all)
     probe_all
     ;;
   status)
-    echo "Pinos de LED:"
-    echo "  Laranja: GPIO $PIN_ORANGE (valor: $(cat /sys/class/gpio/gpio${PIN_ORANGE}/value 2>/dev/null || echo 'N/A'))"
-    echo "  Azul:    Pino $PIN_BLUE (valor: $(cat /sys/class/gpio/gpio${PIN_BLUE}/value 2>/dev/null || echo 'N/A'))"
+    echo "Pinos de LED Atuais:"
+    echo "  Laranja: Tipo=$PIN_ORANGE_TYPE, Pino=$PIN_ORANGE_NUM, Ativo=$PIN_ORANGE_ACTIVE"
+    echo "  Azul:    Tipo=$PIN_BLUE_TYPE, Pino=$PIN_BLUE_NUM, Ativo=$PIN_BLUE_ACTIVE"
     if [ -f "$BLINK_PIDFILE" ]; then
-      echo "  Piscar em Background: ATIVO (PID $(cat "$BLINK_PIDFILE"))"
+      bpid="$(cat "$BLINK_PIDFILE" 2>/dev/null)"
+      if [ -n "$bpid" ] && kill -0 "$bpid" 2>/dev/null; then
+        echo "  Piscar em Background: ATIVO (PID $bpid)"
+      else
+        echo "  Piscar em Background: Inativo (PID stale)"
+        rm -f "$BLINK_PIDFILE" 2>/dev/null
+      fi
     else
       echo "  Piscar em Background: Inativo"
     fi
+    ;;
+  help|-h|--help)
+    show_help
     ;;
   *)
     show_help

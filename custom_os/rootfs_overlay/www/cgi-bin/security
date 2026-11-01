@@ -186,14 +186,14 @@ cat << EOF
     <div class="card-title">Logs de Sistema em Memória RAM (<code>logread / syslog</code>)</div>
     <span class="badge badge-success">Ring Buffer (Zero Desgaste do SD)</span>
   </div>
-  <pre class="codebox">$(html_escape "$(logread 2>/dev/null | tail -n 50)")</pre>
+  <pre class="codebox">$(html_escape "$(logread 2>/dev/null | grep -v 'RTL871X' | tail -n 50)")</pre>
 </div>
 
 <div class="card">
   <div class="card-header">
     <div class="card-title">Últimas Mensagens do Kernel (<code>dmesg</code>)</div>
   </div>
-  <pre class="codebox">$(html_escape "$(dmesg | tail -n 45 2>/dev/null)")</pre>
+  <pre class="codebox">$(html_escape "$(dmesg 2>/dev/null | grep -v 'RTL871X' | tail -n 45)")</pre>
 </div>
 EOF
 
