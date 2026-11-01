@@ -11,8 +11,22 @@ echo "=========================================================="
 mount -t proc none /proc 2>/dev/null
 mount -t sysfs none /sys 2>/dev/null
 mount -t tmpfs -o size=16M,mode=0755 tmpfs /tmp 2>/dev/null
-mkdir -p /dev/pts /var/run /var/log /var/lock /usr/sbin
+mkdir -p /dev/pts /usr/sbin
+
+# Ensure volatile runtime dirs are in RAM to eliminate SD card wear
+mkdir -p /tmp/run /tmp/log /tmp/lock /tmp/misc
+rm -rf /var/run /var/log /var/lock /var/lib/misc 2>/dev/null
+mkdir -p /var /var/lib
+ln -sf /tmp/run /var/run
+ln -sf /tmp/log /var/log
+ln -sf /tmp/lock /var/lock
+ln -sf /tmp/misc /var/lib/misc
+
 mount -t devpts devpts /dev/pts 2>/dev/null
+
+# 1.1 Start in-memory Ring-Buffer System Logger (Zero SD Card writes)
+/sbin/syslogd -C64 -m 0 2>/dev/null
+/sbin/klogd 2>/dev/null
 
 # 2. Ensure all BusyBox symlinks (top, head, which, etc.) are installed
 busybox --install -s /bin 2>/dev/null || true
@@ -40,14 +54,16 @@ echo "[+] Carregando modulos de hardware do chip Sonix..."
 MODULES_DIR="/lib/modules/2.6.35.12/kernel/drivers"
 
 insmod $MODULES_DIR/snx_gpio.ko 2>/dev/null
+insmod $MODULES_DIR/snx_pwm.ko 2>/dev/null
 insmod $MODULES_DIR/snx_nvram.ko 2>/dev/null
 
-# Initialize GPIO pins (GPIO 2: SETUP button input, GPIO 3: Status LED output)
+# Initialize GPIO pins (GPIO 0, 1, 3: LED candidates; GPIO 2: SETUP button)
 if [ -d /sys/class/gpio ]; then
-    echo 2 > /sys/class/gpio/export 2>/dev/null
-    echo in > /sys/class/gpio/gpio2/direction 2>/dev/null
-    echo 3 > /sys/class/gpio/export 2>/dev/null
-    echo out > /sys/class/gpio/gpio3/direction 2>/dev/null
+    echo 0 > /sys/class/gpio/export 2>/dev/null && echo out > /sys/class/gpio/gpio0/direction 2>/dev/null
+    echo 1 > /sys/class/gpio/export 2>/dev/null && echo out > /sys/class/gpio/gpio1/direction 2>/dev/null
+    echo 2 > /sys/class/gpio/export 2>/dev/null && echo in > /sys/class/gpio/gpio2/direction 2>/dev/null
+    echo 3 > /sys/class/gpio/export 2>/dev/null && echo out > /sys/class/gpio/gpio3/direction 2>/dev/null
+    echo 4 > /sys/class/gpio/export 2>/dev/null && echo out > /sys/class/gpio/gpio4/direction 2>/dev/null
 fi
 
 # Power on the SmartSens SC2135 image sensor

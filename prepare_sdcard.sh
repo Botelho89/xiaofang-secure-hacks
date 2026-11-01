@@ -160,8 +160,12 @@ if [ -f "$BOOT_SRC/pivot_boot.sh" ]; then
   chmod 755 "$MNT_P2/pivot_boot.sh"
 fi
 
-echo "[+] Criando diretórios padrão de sistema (proc, sys, dev, tmp, etc.)..."
-mkdir -p "$MNT_P2"/proc "$MNT_P2"/sys "$MNT_P2"/dev "$MNT_P2"/tmp "$MNT_P2"/var/log "$MNT_P2"/var/run "$MNT_P2"/var/lock "$MNT_P2"/root "$MNT_P2"/mnt "$MNT_P2"/rom "$MNT_P2"/var/lib/misc "$MNT_P2"/usr/sbin
+echo "[+] Criando diretórios padrão de sistema e redirecionando logs transitórios para RAM..."
+mkdir -p "$MNT_P2"/proc "$MNT_P2"/sys "$MNT_P2"/dev "$MNT_P2"/tmp "$MNT_P2"/root "$MNT_P2"/mnt "$MNT_P2"/rom "$MNT_P2"/usr/sbin "$MNT_P2"/var "$MNT_P2"/var/lib
+ln -sf /tmp/run "$MNT_P2"/var/run
+ln -sf /tmp/log "$MNT_P2"/var/log
+ln -sf /tmp/lock "$MNT_P2"/var/lock
+ln -sf /tmp/misc "$MNT_P2"/var/lib/misc
 chmod 1777 "$MNT_P2"/tmp
 
 echo "[+] Copiando arquivos base do XiaoFang Secure OS (RootFS Overlay)..."

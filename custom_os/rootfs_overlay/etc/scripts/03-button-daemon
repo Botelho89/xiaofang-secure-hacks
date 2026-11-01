@@ -14,24 +14,20 @@ BLINK_TOOL="/usr/bin/gpio3_blink"
 NET_SCRIPT="/etc/scripts/01-network"
 MODE_FILE="/var/run/wifi_mode"
 
+log_button() {
+  echo "$@"
+  logger -t "button-daemon" "$@" 2>/dev/null || true
+  echo "$(date '+%Y-%m-%d %H:%M:%S') [BUTTON-SETUP] $@" >> /tmp/wifi_switch.log 2>/dev/null || true
+}
+
 # Pisca o LED de status para fornecer feedback visual ao usuário
 blink_feedback() {
   local count="${1:-6}"
+  local color="${2:-blue}"
   if [ -x "/usr/bin/fang-led" ]; then
-    /usr/bin/fang-led blink "$count" &
+    /usr/bin/fang-led blink "$color" "$count" 150
   elif [ -x "$BLINK_TOOL" ]; then
     "$BLINK_TOOL" -t 80 2>/dev/null &
-  elif [ -x "$GPIO_LED" ]; then
-    (
-      i=0
-      while [ $i -lt "$count" ]; do
-        "$GPIO_LED" -n 3 -m 1 -v 1 2>/dev/null
-        usleep 100000 2>/dev/null || sleep 1
-        "$GPIO_LED" -n 3 -m 1 -v 0 2>/dev/null
-        usleep 100000 2>/dev/null || sleep 1
-        i=$((i + 1))
-      done
-    ) &
   else
     (
       i=0
@@ -85,15 +81,16 @@ monitor_loop() {
       hold_count=$((hold_count + 1))
 
       if [ $hold_count -ge $threshold ]; then
-        echo "[!] Botao SETUP mantido por 3 segundos! Alternando modo de rede..."
-        blink_feedback 6
+        log_button "[!] Botao SETUP mantido por 3 segundos! Disparando chaveamento de rede..."
 
         current_mode="$(cat "$MODE_FILE" 2>/dev/null || echo 'desconhecido')"
         if [ "$current_mode" = "ap" ]; then
-          echo "[+] Saindo de AP -> Tentando conectar como Cliente Wi-Fi..."
+          log_button "[+] Saindo de Hotspot AP -> Solicitando conexao como Cliente Wi-Fi..."
           [ -x "$NET_SCRIPT" ] && "$NET_SCRIPT" client &
         else
-          echo "[!] Acionando Modo Ponto de Acesso (Hotspot de Recuperacao)..."
+          log_button "[!] Chaveando para Modo Ponto de Acesso (Hotspot de Recuperacao)..."
+          # Pisca 6 vezes em azul antes de chavear para AP
+          blink_feedback 6 blue
           [ -x "$NET_SCRIPT" ] && "$NET_SCRIPT" ap &
         fi
 

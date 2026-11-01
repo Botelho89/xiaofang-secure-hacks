@@ -37,8 +37,15 @@ status() {
   return 0
 }
 
+net_log() {
+  echo "$@"
+  logger -t "network" "$@" 2>/dev/null || true
+  echo "$(date '+%Y-%m-%d %H:%M:%S') [NETWORK] $@" >> /tmp/wifi_switch.log 2>/dev/null || true
+}
+
 stop() {
   echo "[+] Parando servicos de rede..."
+  fang-led blink-stop 2>/dev/null || true
   killall -9 hostapd wpa_supplicant udhcpc udhcpd 2>/dev/null || true
   rm -f "$PIDFILE" /var/run/hostapd.pid /var/run/udhcpc.pid /var/run/udhcpd.pid "$MODE_FILE" 2>/dev/null
 }
@@ -47,11 +54,10 @@ start_ap() {
   local suffix="$(get_mac_suffix)"
   local ap_ssid="XiaoFang-${suffix}"
   
-  echo "=========================================================="
-  echo "[!] Acionando Modo Ponto de Acesso (Hotspot de Recuperacao)"
-  echo "    SSID: $ap_ssid"
-  echo "    IP:   192.168.4.1"
-  echo "=========================================================="
+  net_log "=========================================================="
+  net_log "[AP] Acionando Modo Ponto de Acesso (Hotspot de Recuperacao)"
+  net_log "     SSID: $ap_ssid | IP: 192.168.4.1"
+  net_log "=========================================================="
   
   stop
   sleep 1
@@ -96,37 +102,47 @@ EOF
   fi
   
   echo "ap" > "$MODE_FILE"
-  fang-led orange 2>/dev/null || true
-  echo "[+] Hotspot ativo com sucesso!"
-  echo "    Conecte seu celular ou computador na rede Wi-Fi '$ap_ssid'"
-  echo "    Acesse no navegador: http://192.168.4.1/"
-  echo "=========================================================="
+  # Hotspot ativo: LED permanece ACESO em Azul fixo conforme solicitado
+  fang-led on blue 2>/dev/null || true
+  net_log "[AP] Hotspot ativo com sucesso!"
+  net_log "     Conecte seu celular ou computador na rede Wi-Fi '$ap_ssid'"
+  net_log "     Acesse no navegador: http://192.168.4.1/ (LED: Azul fixo)"
+  net_log "=========================================================="
 }
 
 start_client() {
-  echo "[+] Tentando conexao como Cliente Wi-Fi..."
+  local target_ssid="$(grep -E '^[[:space:]]*ssid=' "$CONF_FILE" 2>/dev/null | head -n 1 | cut -d'"' -f2)"
+  net_log "[CLIENT] Tentando conexao como Cliente Wi-Fi (SSID: ${target_ssid:-desconhecido})..."
   stop
   sleep 1
   
+  # Inicia piscar em Laranja indicando tentativa de conexão em andamento
+  fang-led blink-start orange 250 2>/dev/null &
+
   ifconfig lo up 2>/dev/null
   ifconfig wlan0 up 2>/dev/null
   
   wpa_supplicant -B -i wlan0 -c "$CONF_FILE" -P "$PIDFILE"
   
   # Tenta obter endereço IP via DHCP por até 25 segundos (5 tentativas de 5s)
-  echo "[+] Solicitando IP via DHCP (udhcpc)..."
+  net_log "[CLIENT] Solicitando IP via DHCP (udhcpc)..."
   udhcpc -i wlan0 -n -t 5 -T 4 -q -s "$SCRIPT_DHCP"
   
   local cur_ip="$(ifconfig wlan0 2>/dev/null | grep 'inet addr:' | cut -d: -f2 | awk '{print $1}')"
   if [ -n "$cur_ip" ] && [ "$cur_ip" != "192.168.4.1" ]; then
-    echo "[+] Conexao Wi-Fi estabelecida com sucesso! IP: $cur_ip"
+    # Conexão estabelecida: para o piscar e fixa LED em Azul
+    fang-led blink-stop 2>/dev/null || true
+    fang-led on blue 2>/dev/null || true
+    net_log "[CLIENT] Conexao Wi-Fi estabelecida com sucesso! IP: $cur_ip (LED: Azul fixo)"
     echo "client" > "$MODE_FILE"
-    fang-led blue 2>/dev/null || true
     # Mantém daemon de DHCP rodando em segundo plano para renovação de leases
     udhcpc -i wlan0 -b -p /var/run/udhcpc.pid -s "$SCRIPT_DHCP" >/dev/null 2>&1
     return 0
   else
-    echo "[-] Falha: Nenhum IP recebido via DHCP no tempo limite."
+    # Falha: interrompe o piscar e sinaliza em Laranja fixo
+    fang-led blink-stop 2>/dev/null || true
+    fang-led on orange 2>/dev/null || true
+    net_log "[-] [CLIENT] Falha: Nenhum IP recebido via DHCP no tempo limite."
     return 1
   fi
 }

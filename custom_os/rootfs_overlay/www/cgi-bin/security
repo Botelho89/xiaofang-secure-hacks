@@ -175,9 +175,18 @@ cat << EOF
 
 <div class="card" style="margin-top:1.25rem;">
   <div class="card-header">
-    <div class="card-title">Log de Inicialização (<code>/tmp/hacks.log</code>)</div>
+    <div class="card-title">Histórico de Chaveamento Wi-Fi &amp; Botão SETUP (<code>/tmp/wifi_switch.log</code>)</div>
+    <span class="badge badge-success">Memória RAM</span>
   </div>
-  <pre class="codebox">$(html_escape "$(cat /tmp/hacks.log 2>/dev/null)")</pre>
+  <pre class="codebox">$(html_escape "$(cat /tmp/wifi_switch.log 2>/dev/null || echo 'Nenhuma transição registrada ainda.')")</pre>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <div class="card-title">Logs de Sistema em Memória RAM (<code>logread / syslog</code>)</div>
+    <span class="badge badge-success">Ring Buffer (Zero Desgaste do SD)</span>
+  </div>
+  <pre class="codebox">$(html_escape "$(logread 2>/dev/null | tail -n 50)")</pre>
 </div>
 
 <div class="card">
