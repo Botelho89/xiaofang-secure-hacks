@@ -1,5 +1,5 @@
 # ==============================================================================
-# Makefile para o snx_rtsp_server (Isolamento total no diretório build/)
+# Makefile for snx_rtsp_server (Strict build isolation in build/ directory)
 # ==============================================================================
 
 .PHONY: all clean distclean install
@@ -9,7 +9,7 @@ all:
 	@./build.sh
 
 clean:
-	@echo "[*] Limpando diretório build/ ..."
+	@echo "[*] Cleaning build/ directory..."
 	@rm -rf build
 
 distclean: clean

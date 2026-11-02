@@ -1,6 +1,6 @@
 #!/bin/sh
 # ==============================================================================
-# 12-ftpd - Servidor FTP (Legado / Desativado por padrao por seguranca)
+# 12-ftpd - FTP Server (Legacy / Disabled by default for security)
 # ==============================================================================
 PIDFILE="/var/run/ftpd.pid"
 
@@ -17,7 +17,7 @@ status()
 start()
 {
   stop >/dev/null 2>&1
-  echo "Iniciando FTPd..."
+  echo "Starting ftpd on port 21..."
   tcpsvd -E 0.0.0.0 21 ftpd -w / </dev/null >/dev/null 2>&1 &
   echo "$!" > "$PIDFILE"
 }

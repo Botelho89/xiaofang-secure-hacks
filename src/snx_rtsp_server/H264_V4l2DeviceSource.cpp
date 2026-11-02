@@ -73,22 +73,25 @@ std::list< std::pair<unsigned char*,size_t> > H264_V4L2DeviceSource::splitFrames
 		
 		if (m_auxLine.empty() && !m_sps.empty() && !m_pps.empty())
 		{
-			u_int32_t profile_level_id = 0;					
-			if (m_sps.size() >= 4) profile_level_id = (m_sps[1]<<16)|(m_sps[2]<<8)|m_sps[3]; 
+			// Convert 3 SPS bytes (profile, constraints, level) to uint32_t without sign-extension
+			uint32_t profile_level_id = 0;					
+			if (m_sps.size() >= 4) {
+				profile_level_id = (((uint8_t)m_sps[1]) << 16) | (((uint8_t)m_sps[2]) << 8) | ((uint8_t)m_sps[3]);
+			}
 		
 			char* sps_base64 = base64Encode(m_sps.c_str(), m_sps.size());
 			char* pps_base64 = base64Encode(m_pps.c_str(), m_pps.size());		
 
 			std::ostringstream os; 
-			os << "profile-level-id=" << std::hex << std::setw(6) << profile_level_id;
-			os << ";sprop-parameter-sets=" << sps_base64 <<"," << pps_base64;
+			// RFC 6184 mandates profile-level-id formatted as 6 zero-padded hexadecimal digits
+			os << "profile-level-id=" << std::hex << std::setfill('0') << std::setw(6) << profile_level_id;
+			os << ";sprop-parameter-sets=" << sps_base64 << "," << pps_base64;
 			m_auxLine.assign(os.str());
 			
-			free(sps_base64);
-			free(pps_base64);
-			//LOG(NOTICE) << m_auxLine;
-			fprintf(stderr, "m_a %s\n", m_auxLine.c_str() );
-
+			// Live555 base64Encode allocates with new char[]; must be released with delete[]
+			delete[] sps_base64;
+			delete[] pps_base64;
+			fprintf(stderr, "H264 fmtp auxLine: %s\n", m_auxLine.c_str());
 		}
 		buffer = this->extractFrame(&buffer[size], bufSize, size);
 	}

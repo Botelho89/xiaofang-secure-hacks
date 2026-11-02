@@ -1,11 +1,11 @@
-# Xiaomi XiaoFang 1S - Regras e Contexto do Projeto
+# Xiaomi XiaoFang 1S - Project Context and Agent Rules
 
-Consulte [.agents/rules/xiaofang_camera.md](.agents/rules/xiaofang_camera.md) para especificações completas de hardware, toolchain, áudio/vídeo e scripts.
+Consult [.agents/rules/xiaofang_camera.md](.agents/rules/xiaofang_camera.md) for detailed hardware specifications, cross-compilation toolchains, audio/video pipelines, and service scripts.
 
-* **IP da Câmera**: `192.168.0.201` (SSH: `root` / `ismart12`)
-* **Streaming RTSP**: `rtsp://192.168.0.201/unicast` (Porta 554)
-* **Painel Web**: `http://192.168.0.201` (Porta 80)
-* **Toolchain de Compilação**: Buildroot ARMv5 uClibc (`armv5-eabi--uclibc--stable-2024.05-1`)
-* **Captura de Áudio**: Microfone ALSA inicia mudo; é obrigatório chamar `snx_audio_mic_vol_set(0, 18)` e `snx_audio_mic_vol_set_mute(0, 0)`. O SDP exige `a=rtpmap:8 PCMA/8000/1`.
-* **Isolamento de Compilação**: Sempre compilar na pasta `build/`. Nunca poluir diretórios de código-fonte.
-* **Segurança do Dispositivo**: Nunca gravar diretamente na SPI NOR (`/dev/mtd*`) sem validação prévia. Todo teste roda no cartão MicroSD.
+* **Camera IP**: `192.168.0.201` (SSH: `root` / `ismart12`)
+* **RTSP Streaming**: `rtsp://192.168.0.201/unicast` (Port 554)
+* **Web Management Console**: `http://192.168.0.201` (Port 80)
+* **Cross-Compilation Toolchain**: Buildroot ARMv5 uClibc (`armv5-eabi--uclibc--stable-2024.05-1`)
+* **Audio Capture Constraint**: ALSA microphone ADC boots muted; audio capture code must call `snx_audio_mic_vol_set(0, 18)` and `snx_audio_mic_vol_set_mute(0, 0)`. The RTSP SDP requires `a=rtpmap:8 PCMA/8000/1`.
+* **Build Isolation**: Always compile into `build/` directories. Never pollute source directories with compilation artifacts.
+* **Device Safety Constraint**: Never write directly to SPI NOR flash (`/dev/mtd*`) without explicit validation. All development and testing run strictly from the MicroSD card.

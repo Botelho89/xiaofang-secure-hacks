@@ -52,7 +52,7 @@ else
 fi
 
 # 4. Load Sonix Hardware Kernel Modules (Preserving ISP and H.264 Acceleration)
-echo "[+] Carregando modulos de hardware do chip Sonix..."
+echo "[+] Loading Sonix hardware kernel modules..."
 MODULES_DIR="/lib/modules/2.6.35.12/kernel/drivers"
 
 insmod $MODULES_DIR/snx_gpio.ko 2>/dev/null
@@ -102,7 +102,7 @@ if [ -e /proc/net/rtl8188eu/log_level ]; then
 fi
 
 # 5. Configure Network (Wi-Fi Client with Auto-AP Fallback)
-echo "[+] Inicializando interface de rede Wi-Fi..."
+echo "[+] Initializing Wi-Fi network interface..."
 if [ -x /etc/scripts/01-network ]; then
     /etc/scripts/01-network start
 elif [ -f /etc/wpa_supplicant.conf ]; then
@@ -113,12 +113,12 @@ fi
 
 # 5.1 Start Physical SETUP Button Daemon (Hardware AP/Client Toggle on GPIO 2)
 if [ -x /etc/scripts/03-button-daemon ]; then
-    echo "[+] Iniciando monitor do botao SETUP (GPIO 2)..."
+    echo "[+] Starting SETUP button monitor (GPIO 2)..."
     /etc/scripts/03-button-daemon start
 fi
 
 # 6. Start NTP Time Synchronization (Immediate clock adjustment)
-echo "[+] Sincronizando relogio via NTP..."
+echo "[+] Synchronizing clock via NTP..."
 if [ -x /etc/scripts/02-ntpd ]; then
     /etc/scripts/02-ntpd start &
 else
@@ -126,7 +126,7 @@ else
 fi
 
 # 7. Start Secure SSH Server (Dropbear)
-echo "[+] Iniciando servidor SSH (Dropbear)..."
+echo "[+] Starting SSH daemon (Dropbear)..."
 if [ -x /etc/scripts/11-dropbear ]; then
     /etc/scripts/11-dropbear start
 else
@@ -135,14 +135,14 @@ else
 fi
 
 # 8. Start Web Interface (BusyBox httpd)
-echo "[+] Iniciando servidor Web seguro (httpd)..."
+echo "[+] Starting secure web server (httpd)..."
 killall -9 boa 2>/dev/null || true
 if [ -d /www ]; then
     busybox httpd -p 80 -h /www
 fi
 
 # 9. Start Hardware-Accelerated RTSP Streaming Server (Video Full HD + Audio PCM A-Law)
-echo "[+] Iniciando servidor RTSP..."
+echo "[+] Starting RTSP streaming daemon..."
 if [ -x /etc/scripts/20-rtsp-server ]; then
     /etc/scripts/20-rtsp-server start &
 else
@@ -153,13 +153,13 @@ fi
 
 # 10. Start Night-Vision LDR & IR-Cut Automation Loop
 if [ -x /etc/scripts/21-ir-control ]; then
-    echo "[+] Iniciando controle automatico de visao noturna (IR-Cut)..."
+    echo "[+] Starting automatic night-vision controller (IR-Cut)..."
     /etc/scripts/21-ir-control start &
 elif [ -x /usr/bin/fang-ir-control ]; then
-    echo "[+] Iniciando controle automatico de visao noturna (IR-Cut)..."
+    echo "[+] Starting automatic night-vision controller (IR-Cut)..."
     /usr/bin/fang-ir-control >/dev/null 2>&1 &
 fi
 
 echo "=========================================================="
-echo " XiaoFang Secure OS inicializado com sucesso!"
+echo " XiaoFang Secure OS initialized successfully!"
 echo "=========================================================="

@@ -1,55 +1,54 @@
-# Procedimento de Downgrade para Firmware 3.0.3.56
+# Firmware Downgrade Procedure (v3.0.3.56)
 
-Este diretório contém a imagem oficial de recuperação e downgrade de firmware: **`FIRMWARE_660R.bin`** (versão **3.0.3.56**).
-
----
-
-## 1. Por que o Downgrade é Necessário?
-
-O **único requisito** para que o **XiaoFang Secure OS** inicialize a partir do cartão MicroSD é que a câmera esteja executando um firmware de fábrica com versão **menor ou igual a 3.0.3.56**.
-
-Nas versões posteriores distribuídas pela Xiaomi / iSmartAlarm (como 3.3.x ou superiores), o hook de inicialização automática via montagem de cartão (`snx_autorun.sh`) foi desativado no firmware stock.
-
-Ao realizar o downgrade para a versão **3.0.3.56**, o suporte a `snx_autorun.sh` é restaurado com sucesso, permitindo o carregamento imediato do nosso sistema operacional autônomo sem necessidade de soldas, pinos UART ou modificações destrutivas na placa.
+This directory contains the official stock firmware recovery and downgrade binary: **`FIRMWARE_660R.bin`** (version **3.0.3.56**).
 
 ---
 
-## 2. Agradecimentos e Créditos
+## 1. Why Downgrading is Required
 
-Expressamos nossos sinceros agradecimentos a **Jan D. ([@jandhe](https://medium.com/@jandhe))** pelo artigo de referência e pelas instruções disponibilizadas à comunidade:
+The **sole prerequisite** for **XiaoFang Secure OS** to bootstrap from the MicroSD card is that the camera runs a stock factory firmware version **less than or equal to 3.0.3.56**.
 
-* **Artigo Original:** [How to re-purpose a useless iSmartAlarm SPOT (iSC5P) camera](https://medium.com/@jandhe/how-to-re-purpose-a-useless-ismartalarm-spot-isc5p-camera-dd68af31996c)
+In subsequent firmware revisions distributed by Xiaomi / iSmartAlarm (version 3.3.x and above), the automatic script execution hook triggered on storage card mounting (`snx_autorun.sh`) was disabled in the stock initialization routines.
 
-O artigo de Jan D. foi fundamental para consolidar o método de downgrade e preservar a integridade do arquivo `FIRMWARE_660R.bin`.
+Downgrading to version **3.0.3.56** restores `snx_autorun.sh` execution support, enabling our custom autonomous operating system to pivot root directly from the MicroSD card without requiring UART soldering, physical hardware modification, or destructive flash operations.
 
 ---
 
-## 3. Passo a Passo do Procedimento de Downgrade
+## 2. Acknowledgements & Credits
 
-### Materiais Necessários:
-* 1x Cartão MicroSD (formatado em **FAT32**).
-* Arquivo [`FIRMWARE_660R.bin`](FIRMWARE_660R.bin) deste diretório.
-* Um clipe de papel ou pino para pressionar o botão de Setup.
+We extend our sincere gratitude to **Jan D. ([@jandhe](https://medium.com/@jandhe))** for the reference technical guide and instructions shared with the community:
 
-### Procedimento:
+* **Original Article:** [How to re-purpose a useless iSmartAlarm SPOT (iSC5P) camera](https://medium.com/@jandhe/how-to-re-purpose-a-useless-ismartalarm-spot-isc5p-camera-dd68af31996c)
 
-1. **Preparação do Cartão:**
-   * Formate o cartão MicroSD em **FAT32**.
-   * Copie o arquivo `FIRMWARE_660R.bin` diretamente para a **raiz do cartão** (não coloque dentro de pastas).
-2. **Desenergizar a Câmera:**
-   * Desconecte o cabo Micro-USB de alimentação da câmera.
-3. **Inserir o Cartão:**
-   * Insira o cartão MicroSD com o `FIRMWARE_660R.bin` no slot da câmera.
-4. **Acionar o Bootloader de Downgrade:**
-   * Com o clipe de papel, **mantenha pressionado o botão Setup/Reset** localizado na base da câmera.
-   * Enquanto mantém o botão pressionado, **conecte o cabo USB de alimentação**.
-   * **Continue segurando o botão Setup por 15 segundos**.
-   * O LED traseiro mudará para **amarelo constante (laranja fixo)**.
-5. **Gravação Automática:**
-   * Assim que o LED estiver amarelo constante, solte o botão Setup.
-   * Aguarde cerca de **2 a 3 minutos** sem interromper a energia. O bootloader interno da câmera lerá o arquivo `.bin` e regravará o firmware stock na versão 3.0.3.56.
-6. **Conclusão:**
-   * A câmera emitirá um bipe ou comando de voz e reiniciará automaticamente.
-   * O firmware agora estará fixado na versão compatível **3.0.3.56**.
-   * Desligue a câmera, retire o cartão de downgrade e insira o seu cartão preparado com o **XiaoFang Secure OS**.
+Jan D.'s research was vital in preserving `FIRMWARE_660R.bin` and establishing the reliable flash recovery sequence.
 
+---
+
+## 3. Step-by-Step Downgrade Procedure
+
+### Required Hardware & Tools:
+* 1x MicroSD card (formatted as **FAT32**).
+* Firmware file [`FIRMWARE_660R.bin`](FIRMWARE_660R.bin) located in this directory.
+* A paperclip or SIM ejector pin to press the Setup button.
+
+### Procedure:
+
+1. **Storage Card Preparation:**
+   * Format the MicroSD card as **FAT32**.
+   * Copy `FIRMWARE_660R.bin` directly to the **root of the card** (do not place inside subdirectories).
+2. **Power Down the Camera:**
+   * Disconnect the Micro-USB power cable from the device.
+3. **Insert the Storage Card:**
+   * Insert the MicroSD card containing `FIRMWARE_660R.bin` into the camera's card slot.
+4. **Trigger U-Boot Firmware Recovery:**
+   * Using the paperclip, **press and hold the Setup/Reset button** on the camera base.
+   * While keeping the button depressed, **connect the Micro-USB power cable**.
+   * **Hold the Setup button continuously for 15 seconds**.
+   * The status LED will turn **solid amber/orange**.
+5. **Automated Flash Programming:**
+   * Once the LED is solid amber/orange, release the Setup button.
+   * Wait approximately **2 to 3 minutes** without disconnecting power. The internal bootloader flashes the SPI NOR partitions with the 3.0.3.56 recovery image.
+6. **Completion & Reboot:**
+   * The camera will emit an audible chime/voice prompt and reboot automatically.
+   * Factory firmware is now locked to version **3.0.3.56**.
+   * Disconnect power, remove the recovery card, and insert your MicroSD card provisioned with **XiaoFang Secure OS**.

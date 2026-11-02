@@ -1,8 +1,8 @@
 #!/bin/sh
-source ./func.cgi
+. ./func.cgi
 require_auth
 
-[ -e "/etc/fang_hacks.cfg" ] && source /etc/fang_hacks.cfg
+[ -e "/etc/fang_hacks.cfg" ] && . /etc/fang_hacks.cfg
 CFG_MODE="${NETWORK_MODE:-1}"
 CFG_CLIENT="$WPA_CONF"
 CFG_AP="/etc/hostapd.conf"
@@ -16,7 +16,7 @@ ACTION_LOG=""
 
 if [ "$REQUEST_METHOD" = "POST" ]; then
   if ! verify_csrf; then
-    MSG_ERR="Token de segurança (CSRF) inválido."
+    MSG_ERR="Invalid CSRF security token."
   else
     case "$F_form_action" in
       save_wifi)
@@ -27,7 +27,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
 
         if [ "$new_mode" = "1" ]; then
           if [ -z "$clean_ssid" ] || [ -z "$clean_key" ]; then
-            MSG_ERR="Informe o SSID e a senha da rede Wi-Fi."
+            MSG_ERR="Enter Wi-Fi network SSID and password."
           else
             cp -a "$CFG_CLIENT" "${CFG_CLIENT}.bak" 2>/dev/null
             cat << EOF > "$CFG_CLIENT"
@@ -43,12 +43,12 @@ EOF
             chmod 600 "$CFG_CLIENT"
             sed -i "s/^NETWORK_MODE=.*/NETWORK_MODE=1/" /etc/fang_hacks.cfg 2>/dev/null
             CFG_MODE=1
-            MSG_OK="Configuração Wi-Fi (Cliente) salva em wpa_supplicant.conf com permissão restrita (0600)."
+            MSG_OK="Wi-Fi Client configuration saved to wpa_supplicant.conf with restricted permissions (0600)."
             if [ -n "$F_reconnect" ]; then
               if [ -x "$SCRIPT_DIR/01-network" ]; then
                 ACTION_LOG="$("$SCRIPT_DIR/01-network" start 2>&1)"
               else
-                ACTION_LOG="Script de rede não encontrado em $SCRIPT_DIR/01-network"
+                ACTION_LOG="Network script not found at $SCRIPT_DIR/01-network"
               fi
             fi
           fi
@@ -57,9 +57,9 @@ EOF
             sed -i.bak "s/^ssid=.*/ssid=${clean_ssid}/; s/^wpa_passphrase=.*/wpa_passphrase=${clean_key}/" "$CFG_AP" 2>&1
             sed -i "s/^NETWORK_MODE=.*/NETWORK_MODE=2/" /etc/fang_hacks.cfg 2>/dev/null
             CFG_MODE=2
-            MSG_OK="Configuração de Ponto de Acesso (Hotspot) salva com sucesso."
+            MSG_OK="Access Point (Hotspot) configuration saved successfully."
           else
-            MSG_ERR="Preencha o SSID e a senha do Hotspot."
+            MSG_ERR="Please fill in Hotspot SSID and password."
           fi
         fi
         ;;
@@ -67,11 +67,18 @@ EOF
   fi
 fi
 
-# Read current Wi-Fi status
-CUR_SSID="$(iwconfig wlan0 2>/dev/null | grep 'ESSID:' | cut -d'"' -f2)"
-CUR_AP="$(iwconfig wlan0 2>/dev/null | grep -o 'Access Point: [0-9A-Fa-f:]*' | awk '{print $3}')"
-CUR_QUAL="$(iwconfig wlan0 2>/dev/null | grep -o 'Link Quality=[0-9/]*' | cut -d'=' -f2)"
-CUR_SIG="$(iwconfig wlan0 2>/dev/null | grep -o 'Signal level=[0-9/a-zA-Z -]*' | cut -d'=' -f2)"
+# Read current Wi-Fi status (prefer procfs to avoid kernel log noise)
+if [ -r /proc/net/rtl8188eu/wlan0/ap_info ]; then
+  CUR_SSID="$(grep '^SSID=' /proc/net/rtl8188eu/wlan0/ap_info 2>/dev/null | cut -d= -f2-)"
+  CUR_AP="$(grep "^sta's macaddr:" /proc/net/rtl8188eu/wlan0/ap_info 2>/dev/null | cut -d: -f2-)"
+  CUR_QUAL="$(grep '^signal_qual:' /proc/net/rtl8188eu/wlan0/rx_signal 2>/dev/null | cut -d: -f2)% (RSSI $(grep '^rssi:' /proc/net/rtl8188eu/wlan0/rx_signal 2>/dev/null | cut -d: -f2) dBm)"
+  CUR_SIG="$(grep '^signal_strength:' /proc/net/rtl8188eu/wlan0/rx_signal 2>/dev/null | cut -d: -f2)%"
+else
+  CUR_SSID="$(iwconfig wlan0 2>/dev/null | grep 'ESSID:' | cut -d'"' -f2)"
+  CUR_AP="$(iwconfig wlan0 2>/dev/null | grep -o 'Access Point: [0-9A-Fa-f:]*' | awk '{print $3}')"
+  CUR_QUAL="$(iwconfig wlan0 2>/dev/null | grep -o 'Link Quality=[0-9/]*' | cut -d'=' -f2)"
+  CUR_SIG="$(iwconfig wlan0 2>/dev/null | grep -o 'Signal level=[0-9/a-zA-Z -]*' | cut -d'=' -f2)"
+fi
 CUR_IP="$(ifconfig wlan0 2>/dev/null | grep 'inet addr:' | cut -d: -f2 | awk '{print $1}')"
 CUR_MASK="$(ifconfig wlan0 2>/dev/null | grep 'Mask:' | cut -d: -f4)"
 CUR_GW="$(route -n 2>/dev/null | awk '$1=="0.0.0.0" {print $2}' | head -n 1)"
@@ -79,7 +86,7 @@ CUR_GW="$(route -n 2>/dev/null | awk '$1=="0.0.0.0" {print $2}' | head -n 1)"
 WPA_SSID="$(grep -E '^[[:space:]]*ssid=' "$CFG_CLIENT" 2>/dev/null | head -n 1 | cut -d'"' -f2)"
 WPA_PSK="$(grep -E '^[[:space:]]*psk=' "$CFG_CLIENT" 2>/dev/null | head -n 1 | cut -d'"' -f2)"
 
-render_header "Rede & Wi-Fi" "network"
+render_header "Network &amp; Wi-Fi" "network"
 
 if [ -n "$MSG_OK" ]; then
   echo "<div class='alert alert-success'>$(html_escape "$MSG_OK")</div>"
@@ -88,37 +95,37 @@ if [ -n "$MSG_ERR" ]; then
   echo "<div class='alert alert-danger'>$(html_escape "$MSG_ERR")</div>"
 fi
 if [ -n "$ACTION_LOG" ]; then
-  echo "<div class='card'><div class='card-title' style='margin-bottom:0.5rem;'>Resultado da Reconexão</div><pre class='codebox'>$(html_escape "$ACTION_LOG")</pre></div>"
+  echo "<div class='card'><div class='card-title' style='margin-bottom:0.5rem;'>Reconnection Log</div><pre class='codebox'>$(html_escape "$ACTION_LOG")</pre></div>"
 fi
 
 if [ "$CUR_IP" = "192.168.4.1" ]; then
-  echo "<div class='alert' style='background:rgba(245, 158, 11, 0.2);border:1px solid #f59e0b;color:#fde68a;padding:0.75rem 1rem;border-radius:8px;margin-bottom:1.25rem;'><strong>Modo Ponto de Acesso (Hotspot) Ativo:</strong> A câmera está operando em modo de recuperação. Selecione sua rede Wi-Fi doméstica na lista abaixo para conectar a câmera à sua rede local.</div>"
+  echo "<div class='alert' style='background:rgba(245, 158, 11, 0.2);border:1px solid #f59e0b;color:#fde68a;padding:0.75rem 1rem;border-radius:8px;margin-bottom:1.25rem;'><strong>Access Point Mode Active:</strong> The camera is operating in recovery mode. Select your local Wi-Fi network from the list below to connect the camera.</div>"
 fi
 
 cat << EOF
 <div class="grid">
   <div class="card" style="margin-bottom:0;">
-    <div class="kpi-label">Rede Wi-Fi Conectada</div>
-    <div class="kpi-val">$(html_escape "${CUR_SSID:-Desconectado}")</div>
+    <div class="kpi-label">Connected Wi-Fi Network</div>
+    <div class="kpi-val">$(html_escape "${CUR_SSID:-Disconnected}")</div>
     <div class="kpi-sub">AP BSSID: <code>${CUR_AP:-N/A}</code></div>
   </div>
   <div class="card" style="margin-bottom:0;">
-    <div class="kpi-label">Endereço IPv4</div>
-    <div class="kpi-val">${CUR_IP:-Sem IP}</div>
-    <div class="kpi-sub">Máscara: <code>${CUR_MASK:-N/A}</code> &bull; Gateway: <code>${CUR_GW:-N/A}</code></div>
+    <div class="kpi-label">IPv4 Address</div>
+    <div class="kpi-val">${CUR_IP:-No IP}</div>
+    <div class="kpi-sub">Mask: <code>${CUR_MASK:-N/A}</code> &bull; Gateway: <code>${CUR_GW:-N/A}</code></div>
   </div>
   <div class="card" style="margin-bottom:0;">
-    <div class="kpi-label">Qualidade do Sinal</div>
+    <div class="kpi-label">Signal Quality</div>
     <div class="kpi-val">${CUR_QUAL:-N/A}</div>
-    <div class="kpi-sub">Nível: ${CUR_SIG:-N/A}</div>
+    <div class="kpi-sub">Level: ${CUR_SIG:-N/A}</div>
   </div>
 </div>
 
 <div class="grid-2">
   <div class="card" style="margin-bottom:0;">
     <div class="card-header">
-      <div class="card-title">Configuração Wi-Fi (Cliente WPA/WPA2)</div>
-      $([ "$CUR_IP" = "192.168.4.1" ] && echo '<span class="badge badge-warning">Hotspot Ativo</span>' || echo '<span class="badge badge-success">Modo Cliente</span>')
+      <div class="card-title">Wi-Fi Configuration (WPA/WPA2 Client)</div>
+      $([ "$CUR_IP" = "192.168.4.1" ] && echo '<span class="badge badge-warning">Hotspot Active</span>' || echo '<span class="badge badge-success">Client Mode</span>')
     </div>
     <form method="post" action="/cgi-bin/network">
       <input type="hidden" name="csrf" value="${CSRF_TOKEN}">
@@ -126,42 +133,42 @@ cat << EOF
       <input type="hidden" name="mode" value="1">
 
       <div class="form-group">
-        <label for="ssid">Nome da Rede Wi-Fi (SSID)</label>
+        <label for="ssid">Wi-Fi Network Name (SSID)</label>
         <input type="text" id="ssid" name="ssid" value="$(html_escape "${WPA_SSID:-$CUR_SSID}")" required>
       </div>
 
       <div class="form-group">
-        <label for="wifi_key">Senha do Wi-Fi (WPA PSK)</label>
+        <label for="wifi_key">Wi-Fi Password (WPA PSK)</label>
         <div style="display:flex;gap:0.4rem;">
           <input type="password" id="wifi_key" name="key" value="$(html_escape "$WPA_PSK")" required>
-          <button type="button" class="btn btn-secondary btn-sm" onclick="togglePwd('wifi_key')">Ver</button>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="togglePwd('wifi_key')">Toggle</button>
         </div>
       </div>
 
       <div class="form-group">
         <label style="display:flex;align-items:center;gap:0.55rem;cursor:pointer;">
           <input type="checkbox" name="reconnect" value="1">
-          <span>Reiniciar interface Wi-Fi imediatamente após salvar</span>
+          <span>Restart Wi-Fi interface immediately after saving</span>
         </label>
       </div>
 
-      <button type="submit" class="btn">Salvar Credenciais Wi-Fi</button>
+      <button type="submit" class="btn">Save Wi-Fi Credentials</button>
     </form>
   </div>
 
   <div class="card" style="margin-bottom:0;">
     <div class="card-header">
-      <div class="card-title">Redes Wi-Fi Próximas</div>
-      <a href="/cgi-bin/network?scan=1" class="btn btn-secondary btn-sm">Escanear Redes Agora</a>
+      <div class="card-title">Nearby Wi-Fi Networks</div>
+      <a href="/cgi-bin/network?scan=1" class="btn btn-secondary btn-sm">Scan Networks Now</a>
     </div>
 EOF
 
 if [ "$F_scan" = "1" ]; then
-  echo "<div class='tbl-wrap'><table class='tbl'><thead><tr><th>SSID</th><th>Sinal</th><th>Segurança</th><th></th></tr></thead><tbody>"
+  echo "<div class='tbl-wrap'><table class='tbl'><thead><tr><th>SSID</th><th>Signal</th><th>Security</th><th></th></tr></thead><tbody>"
   /sbin/iwlist wlan0 scan 2>/dev/null | awk '
 /Cell [0-9]+/ {
     if (ssid != "") { print ssid "\t" bssid "\t" enc "\t" qual; }
-    bssid=$5; ssid=""; enc="Aberta"; qual="0";
+    bssid=$5; ssid=""; enc="Open"; qual="0";
 }
 /ESSID:/ {
     idx=index($0, "ESSID:\"");
@@ -189,15 +196,15 @@ END {
     echo "<td><strong>$esc_s</strong><br><span style='font-size:0.72rem;color:var(--text-muted);font-family:monospace;'>$s_bssid</span></td>"
     echo "<td><span class='badge badge-success'>${s_qual}%</span></td>"
     echo "<td><span class='badge badge-muted'>$s_enc</span></td>"
-    echo "<td style='text-align:right;'><button type='button' class='btn btn-secondary btn-sm' onclick=\"document.getElementById('ssid').value='$esc_s';\">Selecionar</button></td>"
+    echo "<td style='text-align:right;'><button type='button' class='btn btn-secondary btn-sm' onclick=\"document.getElementById('ssid').value='$esc_s';\">Select</button></td>"
     echo "</tr>"
   done
   echo "</tbody></table></div>"
 else
   cat << 'EOF'
     <div style="color:var(--text-muted);font-size:0.86rem;padding:1.25rem 0;">
-      A varredura de rádio Wi-Fi é feita sob demanda para manter o carregamento do painel instantâneo.<br><br>
-      Clique em <strong>Escanear Redes Agora</strong> acima para listar os pontos de acesso ao alcance da câmera.
+      Wi-Fi scanning is performed on demand to keep page load instantaneous.<br><br>
+      Click <strong>Scan Networks Now</strong> above to discover access points in range.
     </div>
 EOF
 fi
@@ -208,16 +215,16 @@ cat << EOF
 
 <div class="card">
   <div class="card-header">
-    <div class="card-title">Diagnóstico de Interfaces, Tabela de Rotas e DNS</div>
+    <div class="card-title">Interface Diagnostics, Routing Table &amp; DNS</div>
   </div>
   <div class="grid-2" style="margin-bottom:0;">
     <div>
-      <label>Interfaces de Rede (<code>ifconfig / iwconfig</code>)</label>
+      <label>Network Interfaces (<code>ifconfig / iwconfig</code>)</label>
       <pre class="codebox">$(ifconfig; echo ""; iwconfig 2>/dev/null)</pre>
     </div>
     <div>
-      <label>Tabela de Roteamento &amp; DNS (<code>route -n / resolv.conf</code>)</label>
-      <pre class="codebox">--- Rotas ---
+      <label>Routing Table &amp; DNS (<code>route -n / resolv.conf</code>)</label>
+      <pre class="codebox">--- Routing Table ---
 $(route -n 2>/dev/null)
 
 --- DNS (/etc/resolv.conf) ---

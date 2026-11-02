@@ -1,5 +1,5 @@
 #!/bin/sh
-source ./func.cgi
+. ./func.cgi
 require_auth
 
 MSG_OK=""
@@ -7,17 +7,17 @@ MSG_ERR=""
 
 if [ "$REQUEST_METHOD" = "POST" ]; then
   if ! verify_csrf; then
-    MSG_ERR="Token de segurança (CSRF) inválido."
+    MSG_ERR="Invalid CSRF security token."
   else
     case "$F_form_action" in
       change_pass)
         cur_hash="$(printf '%s:%s' "$WEB_SALT" "$F_cur_pass" | sha3sum | awk '{print $1}')"
         if [ "$cur_hash" != "$WEB_HASH" ]; then
-          MSG_ERR="A senha atual informada está incorreta."
+          MSG_ERR="The provided current password is incorrect."
         elif [ -z "$F_new_pass" ] || [ "${#F_new_pass}" -lt 5 ]; then
-          MSG_ERR="A nova senha deve ter pelo menos 5 caracteres."
+          MSG_ERR="The new password must be at least 5 characters long."
         elif [ "$F_new_pass" != "$F_confirm_pass" ]; then
-          MSG_ERR="A confirmação da nova senha não confere."
+          MSG_ERR="New password confirmation does not match."
         else
           new_salt="$(dd if=/dev/urandom bs=16 count=1 2>/dev/null | sha1sum | cut -c1-16)"
           new_hash="$(printf '%s:%s' "$new_salt" "$F_new_pass" | sha3sum | awk '{print $1}')"
@@ -32,8 +32,8 @@ EOF
           chmod 600 "$WEB_AUTH_FILE"
           printf "root:%s\n" "$F_new_pass" | chpasswd -m 2>/dev/null
           sync
-          source "$WEB_AUTH_FILE"
-          MSG_OK="Senha alterada com sucesso! Tanto o Painel Web quanto o acesso SSH (root) já utilizam a nova senha."
+          . "$WEB_AUTH_FILE"
+          MSG_OK="Password changed successfully! Both Web Console and SSH (root) now use the new password."
         fi
         ;;
       harden_now)
@@ -46,15 +46,15 @@ EOF
         chmod 600 /etc/fang_web.conf 2>/dev/null
         killall tcpsvd ftpd telnetd 2>/dev/null
         sync
-        MSG_OK="Blindagem aplicada: FTP e Telnet encerrados/desativados e permissões de arquivos sensíveis restritas (0600)."
+        MSG_OK="Hardening applied: FTP and Telnet stopped/disabled, and sensitive file permissions restricted (0600)."
         ;;
       reboot_cam)
-        render_header "Reiniciando Câmera..." "security"
+        render_header "Rebooting Camera..." "security"
         cat << 'EOF'
 <div class="card" style="text-align:center;padding:2.5rem 1.5rem;">
-  <h2 style="margin-bottom:0.75rem;">Reiniciando a câmera com segurança...</h2>
-  <p style="color:var(--text-muted);margin-bottom:1.5rem;">Sincronizando sistemas de arquivos (<code>sync</code>) e executando <code>reboot -f</code>. O painel voltará automaticamente em cerca de 20 segundos.</p>
-  <a href="/cgi-bin/status" class="btn">Voltar ao Painel</a>
+  <h2 style="margin-bottom:0.75rem;">Safely rebooting the camera...</h2>
+  <p style="color:var(--text-muted);margin-bottom:1.5rem;">Flushing filesystem buffers (<code>sync</code>) and issuing <code>reboot -f</code>. The console will reload automatically in about 20 seconds.</p>
+  <a href="/cgi-bin/status" class="btn">Return to Dashboard</a>
 </div>
 <script>setTimeout(function(){ window.location.href="/cgi-bin/status"; }, 22000);</script>
 EOF
@@ -66,16 +66,16 @@ EOF
   fi
 fi
 
-[ -f /etc/fang_hacks.cfg ] && source /etc/fang_hacks.cfg
-[ -f "$CAMERA_CONF" ] && source "$CAMERA_CONF"
-[ -f /etc/camera.conf ] && source /etc/camera.conf
+[ -f /etc/fang_hacks.cfg ] && . /etc/fang_hacks.cfg
+[ -f "$CAMERA_CONF" ] && . "$CAMERA_CONF"
+[ -f /etc/camera.conf ] && . /etc/camera.conf
 
 FTP_RUN="$(pidof tcpsvd ftpd 2>/dev/null)"
 TELNET_RUN="$(pidof telnetd 2>/dev/null)"
 FTP_EXEC=0; [ -x "$SCRIPT_DIR/12-ftpd" ] && FTP_EXEC=1
 TEL_EXEC=0; [ -x "$SCRIPT_DIR/10-telnetd" ] && TEL_EXEC=1
 
-render_header "Segurança & Sistema" "security"
+render_header "Security &amp; System" "security"
 
 if [ -n "$MSG_OK" ]; then
   echo "<div class='alert alert-success'>$(html_escape "$MSG_OK")</div>"
@@ -88,103 +88,112 @@ cat << EOF
 <div class="grid-2">
   <div class="card" style="margin-bottom:0;">
     <div class="card-header">
-      <div class="card-title">Auditoria de Segurança da Câmera</div>
+      <div class="card-title">Camera Security Audit</div>
       <form method="post" action="/cgi-bin/security" style="margin:0;">
         <input type="hidden" name="csrf" value="${CSRF_TOKEN}">
         <input type="hidden" name="form_action" value="harden_now">
-        <button type="submit" class="btn btn-sm">Reforçar Blindagem</button>
+        <button type="submit" class="btn btn-sm">Enforce Hardening</button>
       </form>
     </div>
     <table class="tbl">
       <tbody>
         <tr>
-          <td>Autenticação do Painel Web (SHA3-512 + CSRF)</td>
-          <td style="text-align:right;"><span class="badge badge-success">Protegido</span></td>
+          <td>Web Console Authentication (SHA3-512 + CSRF)</td>
+          <td style="text-align:right;"><span class="badge badge-success">Protected</span></td>
         </tr>
         <tr>
-          <td>Senha Administrativa (Web &amp; SSH <code>root</code>)</td>
+          <td>Administrative Password (Web &amp; SSH <code>root</code>)</td>
           <td style="text-align:right;">
-            $( [ "$IS_DEFAULT_PASS" = "1" ] && echo "<span class='badge badge-warn'>Senha Padrão (ismart12)</span>" || echo "<span class='badge badge-success'>Senha Personalizada</span>" )
+            $( [ "$IS_DEFAULT_PASS" = "1" ] && echo "<span class='badge badge-warn'>Default Password (ismart12)</span>" || echo "<span class='badge badge-success'>Custom Password</span>" )
           </td>
         </tr>
         <tr>
-          <td>Autenticação do Stream RTSP (Porta ${RTSP_PORT:-554})</td>
+          <td>RTSP Stream Authentication (Port ${RTSP_PORT:-554})</td>
           <td style="text-align:right;">
-            $( [ "$RTSP_AUTH_ENABLED" = "1" ] && echo "<span class='badge badge-success'>Digest Auth Ativo</span>" || echo "<a href='/cgi-bin/camera' class='badge badge-warn' style='text-decoration:none;'>Sem Senha (Configurar)</a>" )
+            $( [ "$RTSP_AUTH_ENABLED" = "1" ] && echo "<span class='badge badge-success'>Digest Auth Active</span>" || echo "<a href='/cgi-bin/camera' class='badge badge-warn' style='text-decoration:none;'>Unprotected (Configure)</a>" )
           </td>
         </tr>
         <tr>
-          <td>Servidor FTP Anônimo (Porta 21)</td>
+          <td>Anonymous FTP Server (Port 21)</td>
           <td style="text-align:right;">
-            $( [ -z "$FTP_RUN" ] && [ "$FTP_EXEC" = "0" ] && echo "<span class='badge badge-success'>Desativado</span>" || echo "<span class='badge badge-danger'>Ativo / Exposto</span>" )
+            $( [ -z "$FTP_RUN" ] && [ "$FTP_EXEC" = "0" ] && echo "<span class='badge badge-success'>Disabled</span>" || echo "<span class='badge badge-danger'>Active / Exposed</span>" )
           </td>
         </tr>
         <tr>
-          <td>Servidor Telnet em Texto Puro (Porta 23 / 2323)</td>
+          <td>Cleartext Telnet Server (Port 23 / 2323)</td>
           <td style="text-align:right;">
-            $( [ -z "$TELNET_RUN" ] && [ "$TEL_EXEC" = "0" ] && echo "<span class='badge badge-success'>Desativado</span>" || echo "<span class='badge badge-danger'>Ativo / Exposto</span>" )
+            $( [ -z "$TELNET_RUN" ] && [ "$TEL_EXEC" = "0" ] && echo "<span class='badge badge-success'>Disabled</span>" || echo "<span class='badge badge-danger'>Active / Exposed</span>" )
           </td>
         </tr>
         <tr>
-          <td>Serviços de Nuvem Xiaomi (<code>iSC3S / miio</code>)</td>
+          <td>Xiaomi Cloud Daemons (<code>iSC3S / miio</code>)</td>
           <td style="text-align:right;">
-            $( [ "${DISABLE_CLOUD:-1}" = "1" ] && echo "<span class='badge badge-success'>Desativados no Boot</span>" || echo "<span class='badge badge-warn'>Ativos</span>" )
+            $( [ "${DISABLE_CLOUD:-1}" = "1" ] && echo "<span class='badge badge-success'>Disabled at Boot</span>" || echo "<span class='badge badge-warn'>Active</span>" )
           </td>
         </tr>
       </tbody>
     </table>
 
     <div style="margin-top:1.25rem;padding-top:1rem;border-top:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.75rem;">
-      <div style="font-size:0.82rem;color:var(--text-muted);">Reinicialização limpa do hardware (<code>sync &amp;&amp; reboot -f</code>):</div>
-      <form method="post" action="/cgi-bin/security" onsubmit="return confirm('Deseja reiniciar a câmera agora?');" style="margin:0;">
+      <div style="font-size:0.82rem;color:var(--text-muted);">Clean hardware restart (<code>sync &amp;&amp; reboot -f</code>):</div>
+      <form method="post" action="/cgi-bin/security" onsubmit="return confirm('Reboot camera now?');" style="margin:0;">
         <input type="hidden" name="csrf" value="${CSRF_TOKEN}">
         <input type="hidden" name="form_action" value="reboot_cam">
-        <button type="submit" class="btn btn-danger btn-sm">Reiniciar Câmera Agora</button>
+        <button type="submit" class="btn btn-danger btn-sm">Reboot Camera Now</button>
       </form>
     </div>
   </div>
 
   <div class="card" style="margin-bottom:0;">
     <div class="card-header">
-      <div class="card-title">Alterar Senha (Web &amp; SSH Sincronizados)</div>
-      <span class="badge badge-muted">Usuário: admin / root</span>
+      <div class="card-title">Change Password (Web &amp; SSH Synchronized)</div>
+      <span class="badge badge-muted">User: admin / root</span>
     </div>
     <form method="post" action="/cgi-bin/security">
       <input type="hidden" name="csrf" value="${CSRF_TOKEN}">
       <input type="hidden" name="form_action" value="change_pass">
 
       <div class="form-group">
-        <label for="cur_pass">Senha Atual</label>
+        <label for="cur_pass">Current Password</label>
         <input type="password" id="cur_pass" name="cur_pass" required autocomplete="current-password">
       </div>
 
       <div class="form-group">
-        <label for="new_pass">Nova Senha</label>
+        <label for="new_pass">New Password</label>
         <input type="password" id="new_pass" name="new_pass" minlength="5" required autocomplete="new-password">
       </div>
 
       <div class="form-group">
-        <label for="confirm_pass">Confirmar Nova Senha</label>
+        <label for="confirm_pass">Confirm New Password</label>
         <input type="password" id="confirm_pass" name="confirm_pass" minlength="5" required autocomplete="new-password">
       </div>
 
-      <button type="submit" class="btn">Atualizar Senha do Sistema</button>
+      <button type="submit" class="btn">Update System Password</button>
     </form>
   </div>
 </div>
 
 <div class="card" style="margin-top:1.25rem;">
   <div class="card-header">
-    <div class="card-title">Log de Inicialização (<code>/tmp/hacks.log</code>)</div>
+    <div class="card-title">Wi-Fi Toggle &amp; SETUP Button History (<code>/tmp/wifi_switch.log</code>)</div>
+    <span class="badge badge-success">RAM Memory</span>
   </div>
-  <pre class="codebox">$(html_escape "$(cat /tmp/hacks.log 2>/dev/null)")</pre>
+  <pre class="codebox">$(html_escape "$(cat /tmp/wifi_switch.log 2>/dev/null || echo 'No transitions recorded yet.')")</pre>
 </div>
 
 <div class="card">
   <div class="card-header">
-    <div class="card-title">Últimas Mensagens do Kernel (<code>dmesg</code>)</div>
+    <div class="card-title">In-Memory System Logs (<code>logread / syslog</code>)</div>
+    <span class="badge badge-success">Ring Buffer (Zero SD Wear)</span>
   </div>
-  <pre class="codebox">$(html_escape "$(dmesg | tail -n 45 2>/dev/null)")</pre>
+  <pre class="codebox">$(html_escape "$(logread 2>/dev/null | grep -v 'RTL871X' | tail -n 50)")</pre>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <div class="card-title">Recent Kernel Messages (<code>dmesg</code>)</div>
+  </div>
+  <pre class="codebox">$(html_escape "$(dmesg 2>/dev/null | grep -v 'RTL871X' | tail -n 45)")</pre>
 </div>
 EOF
 

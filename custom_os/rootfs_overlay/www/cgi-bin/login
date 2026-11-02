@@ -1,5 +1,5 @@
 #!/bin/sh
-source ./func.cgi
+. ./func.cgi
 init_auth_config
 parse_params
 
@@ -16,15 +16,15 @@ if [ "$F_cmd" = "logout" ]; then
   echo "Set-Cookie: fang_sid=deleted; Path=/; Max-Age=0; HttpOnly"
   echo ""
   HEADERS_SENT=1
-  INFO_MSG="Sessão encerrada com segurança."
+  INFO_MSG="Session ended securely."
 elif [ "$REQUEST_METHOD" = "POST" ]; then
   FAIL_COUNT=0
   FAIL_TIME=0
-  [ -f "$FAIL_FILE" ] && source "$FAIL_FILE" 2>/dev/null
+  [ -f "$FAIL_FILE" ] && . "$FAIL_FILE" 2>/dev/null
   DIFF=$((NOW - FAIL_TIME))
   if [ "$FAIL_COUNT" -ge 5 ] && [ "$DIFF" -lt 60 ]; then
     WAIT_LEFT=$((60 - DIFF))
-    ERR_MSG="Muitas tentativas inválidas. Aguarde ${WAIT_LEFT}s antes de tentar novamente."
+    ERR_MSG="Too many invalid attempts. Please wait ${WAIT_LEFT}s before retrying."
   else
     if [ "$DIFF" -ge 60 ]; then
       FAIL_COUNT=0
@@ -47,14 +47,14 @@ EOF
       echo ""
       cat << 'EOF'
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="refresh" content="0;url=/cgi-bin/status">
 <script>window.location.replace("/cgi-bin/status");</script>
 </head>
 <body style="background:#0f172a;color:#f1f5f9;font-family:sans-serif;text-align:center;padding-top:20vh;">
-Autenticado! Carregando painel...
+Authenticated! Loading dashboard...
 </body>
 </html>
 EOF
@@ -65,7 +65,7 @@ EOF
 FAIL_COUNT=$FAIL_COUNT
 FAIL_TIME=$NOW
 EOF
-      ERR_MSG="Usuário ou senha incorretos ($FAIL_COUNT/5 tentativas)."
+      ERR_MSG="Incorrect username or password ($FAIL_COUNT/5 attempts)."
     fi
   fi
 else
@@ -74,7 +74,7 @@ else
     echo ""
     cat << 'EOF'
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="refresh" content="0;url=/cgi-bin/status">
@@ -96,7 +96,7 @@ fi
 
 cat << EOF
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -193,7 +193,7 @@ button:hover { opacity: 0.92; }
     <div class="logo-wrap">
       <div class="logo-badge">XF</div>
       <h1>${CAM_HOST}</h1>
-      <div class="subtitle">Painel de Controle Seguro &bull; ${SERVER_ADDR}</div>
+      <div class="subtitle">Secure Control Panel &bull; ${SERVER_ADDR}</div>
     </div>
 EOF
 
@@ -207,16 +207,16 @@ fi
 cat << 'EOF'
     <form method="post" action="/cgi-bin/login">
       <div class="form-group">
-        <label for="user">Usuário</label>
+        <label for="user">Username</label>
         <input type="text" id="user" name="user" value="admin" required autocomplete="username">
       </div>
       <div class="form-group">
-        <label for="pass">Senha</label>
-        <input type="password" id="pass" name="pass" placeholder="Digite a senha de acesso" required autofocus autocomplete="current-password">
+        <label for="pass">Password</label>
+        <input type="password" id="pass" name="pass" placeholder="Enter access password" required autofocus autocomplete="current-password">
       </div>
-      <button type="submit">Entrar no Painel</button>
+      <button type="submit">Sign In to Dashboard</button>
     </form>
-    <div class="footer-note">Protegido por sessão autenticada SHA3-512 &amp; Anti-Bruteforce</div>
+    <div class="footer-note">Protected by SHA3-512 authenticated session &amp; brute-force protection</div>
   </div>
 </body>
 </html>

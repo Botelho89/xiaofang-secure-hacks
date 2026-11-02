@@ -102,17 +102,16 @@ RTPSink*  BaseServerMediaSubsession::createSink(UsageEnvironment& env, Groupsock
 
 char const* BaseServerMediaSubsession::getAuxLine(V4L2DeviceSource* source,unsigned char rtpPayloadType)
 {
-	const char* auxLine = NULL;
 	if (source)
 	{
 		std::ostringstream os; 
 		os << "a=fmtp:" << int(rtpPayloadType) << " ";				
 		os << source->getAuxLine();				
 		os << "\r\n";				
-		auxLine = strdup(os.str().c_str());
-		printf("auxLine %s\n", auxLine); //haoweilo
+		m_auxLine = os.str();
+		return m_auxLine.c_str();
 	} 
-	return auxLine;
+	return NULL;
 }
 
 // -----------------------------------------

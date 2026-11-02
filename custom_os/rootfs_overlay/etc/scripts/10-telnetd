@@ -1,6 +1,6 @@
 #!/bin/sh
 # ==============================================================================
-# 10-telnetd - Servidor Telnet (Legado / Desativado por padrao por seguranca)
+# 10-telnetd - Telnet Server (Legacy / Disabled by default for security)
 # ==============================================================================
 PIDFILE="/var/run/telnetd.pid"
 
@@ -17,7 +17,7 @@ status()
 start()
 {
   stop >/dev/null 2>&1
-  echo "Iniciando telnetd na porta 2323..."
+  echo "Starting telnetd on port 2323..."
   telnetd -p 2323 &
   sleep 1
   pidof telnetd > "$PIDFILE"

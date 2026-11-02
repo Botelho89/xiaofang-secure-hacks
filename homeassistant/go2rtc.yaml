@@ -1,13 +1,13 @@
-# Configuração para o add-on go2rtc ou WebRTC Camera no Home Assistant
-# Permite visualização instantânea em tempo real (baixa latência) via WebRTC / MSE / HLS
+# Configuration for the go2rtc Add-on or WebRTC Camera in Home Assistant
+# Provides instantaneous, ultra-low-latency real-time video streaming via WebRTC / MSE / HLS
 
 streams:
   xiaofang:
-    # Opção 1: Sem autenticação (padrão inicial)
-    - "rtsp://<IP_DA_CAMERA>:554/unicast#backchannel=0#transport=tcp"
+    # Option 1: Unauthenticated stream (initial default)
+    - "rtsp://<CAMERA_IP>:554/unicast#backchannel=0#transport=tcp"
 
-    # Opção 2: Com autenticação (se ativado na aba Câmera & RTSP)
-    # - "rtsp://admin:sua_senha@<IP_DA_CAMERA>:554/unicast#backchannel=0#transport=tcp"
+    # Option 2: Authenticated stream (when enabled in Camera & RTSP tab)
+    # - "rtsp://admin:your_password@<CAMERA_IP>:554/unicast#backchannel=0#transport=tcp"
 
-    # Se quiser transcodificar áudio para navegadores modernos (caso necessário):
-    # - "exec:ffmpeg -rtsp_transport tcp -i rtsp://<IP_DA_CAMERA>:554/unicast -c:v copy -c:a aac -f rtsp {output}"
+    # Transcoding audio to AAC for legacy browser compatibility (if required):
+    # - "exec:ffmpeg -rtsp_transport tcp -i rtsp://<CAMERA_IP>:554/unicast -c:v copy -c:a aac -f rtsp {output}"

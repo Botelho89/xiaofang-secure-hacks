@@ -1,15 +1,15 @@
 #!/bin/sh
 # ==============================================================================
-# snapshot.cgi - Captura e Entrega Sob Demanda de Snapshot Real da Câmera
-# Utiliza disparo integrado no servidor RTSP via hardware MJPEG (/dev/video2)
-# SEM NUNCA INTERROMPER OU DERRUBAR CONEXÕES ATIVAS DE STREAMING RTSP
+# snapshot.cgi - On-Demand Camera Snapshot Capture and Delivery
+# Integrates with RTSP server via hardware MJPEG (/dev/video2)
+# WITHOUT INTERRUPTING OR DROPPING ACTIVE RTSP STREAMING CLIENTS
 # ==============================================================================
 PREVIEW_FILE="/tmp/preview.jpg"
 REQ_FILE="/tmp/snapshot_req"
 LOCK_FILE="/tmp/snapshot.lock"
 NOW=$(date +%s)
 
-# Rate limiting de 1 segundo para reutilizar preview recente
+# 1-second rate limiting to reuse fresh preview
 SHOULD_CAPTURE=1
 if [ -f "$PREVIEW_FILE" ]; then
   FILE_TIME=$(stat -c %Y "$PREVIEW_FILE" 2>/dev/null || echo 0)
@@ -21,11 +21,11 @@ fi
 
 if [ "$SHOULD_CAPTURE" = "1" ]; then
   if mkdir "$LOCK_FILE" 2>/dev/null; then
-    # Solicita snapshot ao RTSP server em execução via trigger e sinal USR1
+    # Signal running RTSP server for snapshot via file trigger and USR1 signal
     touch "$REQ_FILE"
     killall -USR1 snx_rtsp_server_auth snx_rtsp_server 2>/dev/null
 
-    # Aguarda o RTSP server processar a captura (até 400ms)
+    # Wait for RTSP server to complete snapshot write (up to 400ms)
     i=0
     while [ -f "$REQ_FILE" ] && [ "$i" -lt 8 ]; do
       usleep 50000
@@ -47,5 +47,5 @@ else
   echo "Content-Type: text/plain"
   echo "Status: 503 Service Unavailable"
   echo ""
-  echo "Falha ao gerar preview da camera."
+  echo "Failed to generate camera preview."
 fi

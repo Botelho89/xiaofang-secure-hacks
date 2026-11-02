@@ -1,10 +1,9 @@
 # ==============================================================================
-# XiaoFang Secure OS - Configuração Rápida de Wi-Fi (Modo Offline)
+# XiaoFang Secure OS - Quick Wi-Fi Configuration (Offline Mode)
 # ==============================================================================
-# Para configurar o Wi-Fi sem ligar a câmera ou sem app Mi Home:
-# 1. Renomeie este arquivo para "wifi.txt" (na raiz do cartão MicroSD)
-# 2. Preencha o nome da sua rede (ssid) e a senha (password) abaixo:
+# To configure Wi-Fi offline without the Mi Home app:
+# 1. Rename this file to "wifi.txt" on the root of partition 1 (FAT32)
+# 2. Enter your network SSID and WPA/WPA2 passphrase below:
 
-ssid=MinhaRedeWiFi
-password=MinhaSenha123
-
+ssid=MyHomeWiFi
+password=MySecurePassword123

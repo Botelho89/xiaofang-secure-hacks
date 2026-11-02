@@ -215,16 +215,18 @@ void snx_trigger_snapshot(void)
 
 static void snx_process_snapshot_request(struct snx_m2m *isp_m2m)
 {
-	static unsigned long last_check_ms = 0;
-	struct timeval tv_now;
-	gettimeofday(&tv_now, NULL);
-	unsigned long now_ms = (unsigned long)(tv_now.tv_sec * 1000 + tv_now.tv_usec / 1000);
+	// Use monotonic clock to avoid 32-bit arithmetic overflow (tv_sec * 1000)
+	// and prevent timing anomalies during NTP boot synchronization.
+	static uint64_t last_check_ms = 0;
+	struct timespec ts_now;
+	clock_gettime(CLOCK_MONOTONIC, &ts_now);
+	uint64_t now_ms = ((uint64_t)ts_now.tv_sec * 1000ULL) + ((uint64_t)ts_now.tv_nsec / 1000000ULL);
 
 	int trigger = 0;
 	if (g_snapshot_requested) {
 		trigger = 1;
 		g_snapshot_requested = 0;
-	} else if (now_ms - last_check_ms >= 200) {
+	} else if (now_ms - last_check_ms >= 200ULL) {
 		last_check_ms = now_ms;
 		if (access("/tmp/snapshot_req", F_OK) == 0) {
 			trigger = 1;
@@ -232,8 +234,6 @@ static void snx_process_snapshot_request(struct snx_m2m *isp_m2m)
 	}
 
 	if (!trigger) return;
-
-	unlink("/tmp/snapshot_req");
 
 	struct snx_m2m snap_m2m;
 	memcpy(&snap_m2m, isp_m2m, sizeof(struct snx_m2m));
@@ -251,6 +251,7 @@ static void snx_process_snapshot_request(struct snx_m2m *isp_m2m)
 	snap_m2m.codec_fd = snx_open_device(snap_m2m.codec_dev);
 	if (snap_m2m.codec_fd < 0) {
 		fprintf(stderr, "[snapshot] Failed to open %s: %s\n", snap_m2m.codec_dev, strerror(errno));
+		unlink("/tmp/snapshot_req");
 		return;
 	}
 
@@ -258,6 +259,7 @@ static void snx_process_snapshot_request(struct snx_m2m *isp_m2m)
 	if (ret != 0) {
 		fprintf(stderr, "[snapshot] snx_codec_init failed: %d\n", ret);
 		close(snap_m2m.codec_fd);
+		unlink("/tmp/snapshot_req");
 		return;
 	}
 
@@ -271,6 +273,7 @@ static void snx_process_snapshot_request(struct snx_m2m *isp_m2m)
 			snap_m2m.cap_buffers = NULL;
 		}
 		close(snap_m2m.codec_fd);
+		unlink("/tmp/snapshot_req");
 		return;
 	}
 
@@ -297,6 +300,10 @@ static void snx_process_snapshot_request(struct snx_m2m *isp_m2m)
 		snap_m2m.cap_buffers = NULL;
 	}
 	close(snap_m2m.codec_fd);
+
+	// Remove request file ONLY after preview image is atomically written
+	// to prevent snapshot.cgi from serving partial or stale frames
+	unlink("/tmp/snapshot_req");
 
 	if (saved) {
 		fprintf(stderr, "[snapshot] Captured live HW JPEG frame (%dx%d, %d bytes)\n",

@@ -1,11 +1,11 @@
 #!/bin/sh
 # ==============================================================================
-# 21-ir-control - Gerenciador do Filtro Mecânico IR-Cut e Perfis Diurno/Noturno
+# 21-ir-control - Mechanical IR-Cut Filter and Day/Night Profile Manager
 # ==============================================================================
 PIDFILE="/var/run/ir-control.pid"
 CONF_FILE="/etc/camera.conf"
 
-[ -f "$CONF_FILE" ] && source "$CONF_FILE"
+[ -f "$CONF_FILE" ] && . "$CONF_FILE"
 IR_MODE="${IR_MODE:-auto}"
 
 init_gpio()
@@ -54,14 +54,14 @@ status()
 {
   pid="$(pidof fang-ir-control 2>/dev/null | awk '{print $1}')"
   if [ -n "$pid" ]; then
-    echo "PID: $pid (Auto LDR Inteligente)"
+    echo "PID: $pid (Intelligent LDR Auto)"
     return 0
   fi
   if [ "$IR_MODE" = "day" ]; then
-    echo "Manual: Dia (Filtro ON, LEDs OFF, Perfil Diurno)"
+    echo "Manual: Day (IR-Cut Filter ON, IR LEDs OFF, Day Profile)"
     return 0
   elif [ "$IR_MODE" = "night" ]; then
-    echo "Manual: Noite (Filtro OFF, LEDs ON, Perfil Noturno)"
+    echo "Manual: Night (IR-Cut Filter OFF, IR LEDs ON, Night Profile)"
     return 0
   fi
   return 1
@@ -75,7 +75,7 @@ start()
     set_night
   else
     stop >/dev/null 2>&1
-    echo "Iniciando controle automatico de IR com perfis dinamicos..."
+    echo "Starting automatic IR control loop with dynamic profiles..."
     if [ -x /usr/bin/fang-ir-control ]; then
       /usr/bin/fang-ir-control </dev/null >/dev/null 2>&1 &
       echo "$!" > "$PIDFILE"

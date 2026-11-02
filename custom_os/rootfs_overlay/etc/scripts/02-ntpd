@@ -1,6 +1,6 @@
 #!/bin/sh
 # ==============================================================================
-# 02-ntpd - Sincronização Automática de Horário via NTP
+# 02-ntpd - Network Time Protocol (NTP) Synchronization
 # ==============================================================================
 
 status()
@@ -16,18 +16,18 @@ status()
 start()
 {
   stop >/dev/null 2>&1
-  echo "Iniciando cliente NTP..."
+  echo "Starting NTP client..."
 
-  # Garante fallback de servidores DNS se resolv.conf estiver vazio
+  # Fallback DNS resolvers if resolv.conf is empty
   if [ ! -s /etc/resolv.conf ]; then
     echo "nameserver 1.1.1.1" > /etc/resolv.conf
     echo "nameserver 8.8.8.8" >> /etc/resolv.conf
   fi
 
   (
-    # 1. Tenta ajuste imediato do relógio (passo rápido)
+    # 1. Immediate clock step synchronization
     ntpd -q -n -p pool.ntp.org -p time.google.com -p a.st1.ntp.br 2>/dev/null || true
-    # 2. Mantém o daemon ativo em segundo plano para manter o sincronismo
+    # 2. Keep daemon running in background for periodic synchronization
     ntpd -p pool.ntp.org -p time.google.com -p a.st1.ntp.br -p b.st1.ntp.br
   ) &
 }

@@ -44,7 +44,7 @@ IS_DEFAULT_PASS="1"
 EOF
     chmod 600 "$WEB_AUTH_FILE"
   fi
-  source "$WEB_AUTH_FILE"
+  . "$WEB_AUTH_FILE"
 }
 
 url_decode()
@@ -105,7 +105,7 @@ check_session()
   local sfile="$SESSION_DIR/sess_$sid"
   [ ! -f "$sfile" ] && return 1
 
-  source "$sfile" 2>/dev/null
+  . "$sfile" 2>/dev/null
   if [ "$SESS_IP" != "$REMOTE_ADDR" ]; then
     return 1
   fi
@@ -124,14 +124,14 @@ require_auth()
     echo ""
     cat << 'EOF'
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="refresh" content="0;url=/cgi-bin/login">
 <script>window.location.replace("/cgi-bin/login");</script>
 </head>
 <body style="background:#0f172a;color:#94a3b8;font-family:sans-serif;text-align:center;padding-top:20vh;">
-Redirecionando para o login...
+Redirecting to login...
 </body>
 </html>
 EOF
@@ -173,7 +173,7 @@ render_header()
 
   cat << EOF
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -459,12 +459,12 @@ pre.codebox {
       </div>
     </a>
     <nav class="nav">
-      <a href="/cgi-bin/status" class="${nav_status}">Painel</a>
-      <a href="/cgi-bin/camera" class="${nav_camera}">Câmera &amp; RTSP</a>
-      <a href="/cgi-bin/scripts" class="${nav_scripts}">Serviços</a>
-      <a href="/cgi-bin/network" class="${nav_network}">Rede Wi-Fi</a>
-      <a href="/cgi-bin/security" class="${nav_security}">Segurança</a>
-      <a href="/cgi-bin/login?cmd=logout" class="logout">Sair</a>
+      <a href="/cgi-bin/status" class="${nav_status}">Dashboard</a>
+      <a href="/cgi-bin/camera" class="${nav_camera}">Camera &amp; RTSP</a>
+      <a href="/cgi-bin/scripts" class="${nav_scripts}">Services</a>
+      <a href="/cgi-bin/network" class="${nav_network}">Wi-Fi Network</a>
+      <a href="/cgi-bin/security" class="${nav_security}">Security</a>
+      <a href="/cgi-bin/login?cmd=logout" class="logout">Logout</a>
     </nav>
   </div>
 </header>
@@ -474,8 +474,8 @@ EOF
   if [ "$IS_DEFAULT_PASS" = "1" ] && [ "$active_tab" != "security" ]; then
     cat << 'EOF'
 <div class="alert alert-warn">
-  <div><strong>Atenção de Segurança:</strong> A câmera ainda está utilizando a senha padrão (<code>ismart12</code>). Altere sua senha para proteger o painel Web e o SSH.</div>
-  <a href="/cgi-bin/security" class="btn btn-sm">Alterar Senha Agora</a>
+  <div><strong>Security Notice:</strong> The camera is currently using the default password (<code>ismart12</code>). Change your password now to secure the web console and SSH.</div>
+  <a href="/cgi-bin/security" class="btn btn-sm">Change Password Now</a>
 </div>
 EOF
   fi
@@ -499,7 +499,7 @@ function copyText(text, btn) {
   }
   if (btn) {
     var orig = btn.innerText;
-    btn.innerText = "Copiado!";
+    btn.innerText = "Copied!";
     setTimeout(function(){ btn.innerText = orig; }, 1800);
   }
 }

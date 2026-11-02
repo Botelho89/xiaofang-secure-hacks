@@ -1,15 +1,16 @@
-# Backup integral da Flash MTD da Câmera (arquivos binários brutos)
+# Full SPI NOR MTD Flash partition dumps (raw binary dumps)
 stock_firmware/backup_flash_mtd/*.bin
 backup_camera_stock/
 
-# Ambiente Buildroot e saídas de compilação
+# Buildroot build environment and generated archives
 custom_os/buildroot/
 custom_os/*.tar.*
 custom_os/output/
 
-# VS Code Workspace
+# VS Code Workspace configuration
 *.code-workspace
 
-# Binários compilados locais
-src/audio_diag
-src/snx_rtsp_server/build/
+# Local compiled binaries and object trees (isolated per component)
+build/
+src/*/build/
+tests/build/

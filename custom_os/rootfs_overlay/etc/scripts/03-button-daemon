@@ -1,11 +1,11 @@
 #!/bin/sh
 # ==============================================================================
-# XiaoFang Secure OS - Monitor do Botão Físico SETUP (Sonix SN98600 GPIO 2)
+# XiaoFang Secure OS - Hardware SETUP Button Monitor (Sonix SN98600 GPIO 2)
 # ==============================================================================
-# Funcionalidade:
-# - Pressionar e segurar o botão SETUP por 3 segundos:
-#   Alterna (Toggle) entre Modo Cliente Wi-Fi e Hotspot de Recuperação (Auto-AP).
-# - Feedback visual instantâneo: Pisca o LED de status (GPIO 3).
+# Functionality:
+# - Press and hold SETUP button for 3 seconds:
+#   Toggles between Wi-Fi Station Client mode and Recovery Hotspot (Auto-AP).
+# - Immediate visual feedback: Blinks status LED (GPIO 3).
 # ==============================================================================
 
 PIDFILE="/var/run/button-daemon.pid"
@@ -20,7 +20,7 @@ log_button() {
   echo "$(date '+%Y-%m-%d %H:%M:%S') [BUTTON-SETUP] $@" >> /tmp/wifi_switch.log 2>/dev/null || true
 }
 
-# Pisca o LED de status para fornecer feedback visual ao usuário
+# Blinks status LED to provide visual feedback to user
 blink_feedback() {
   local count="${1:-6}"
   local color="${2:-blue}"
@@ -42,20 +42,20 @@ blink_feedback() {
   fi
 }
 
-# Lê o estado do botão físico SETUP (GPIO 2)
-# Retorna 0 se PRESSIONADO (nível LOW / GND), 1 se SOLTO (HIGH / 3.3V pull-up)
+# Reads physical SETUP button state (GPIO 2)
+# Returns 0 if PRESSED (LOW level / GND), 1 if RELEASED (HIGH / 3.3V pull-up)
 is_button_pressed() {
-  # 1. Tenta leitura direta e rápida via sysfs se exportado
+  # 1. Direct sysfs read if exported
   if [ -r /sys/class/gpio/gpio2/value ]; then
     read -r val < /sys/class/gpio/gpio2/value 2>/dev/null
     [ "$val" = "0" ] && return 0
     return 1
   fi
 
-  # 2. Leitura via utilitário de hardware Sonix (gpio_led -n 2 -m 0)
+  # 2. Hardware register utility (gpio_led -n 2 -m 0)
   if [ -x "$GPIO_LED" ]; then
     "$GPIO_LED" -n 2 -m 0 >/dev/null 2>&1
-    # gpio_led retorna o valor lido como exit code: 0 = pressionado, 1 = solto
+    # Exit code: 0 = pressed, 1 = released
     [ $? -eq 0 ] && return 0
     return 1
   fi
@@ -63,38 +63,38 @@ is_button_pressed() {
   return 1
 }
 
-# Loop principal de monitoramento com baixo consumo de CPU
+# Main polling loop with low CPU overhead
 monitor_loop() {
-  echo "[+] Monitor do botao SETUP ativo (PID $$)..."
+  echo "[+] SETUP button monitor active (PID $$)..."
 
-  # Tenta exportar GPIO 2 e GPIO 3 no sysfs se suportado pelo kernel
+  # Export GPIO 2 and GPIO 3 via sysfs if supported
   if [ -d /sys/class/gpio ]; then
     [ ! -d /sys/class/gpio/gpio2 ] && echo 2 > /sys/class/gpio/export 2>/dev/null && echo in > /sys/class/gpio/gpio2/direction 2>/dev/null
     [ ! -d /sys/class/gpio/gpio3 ] && echo 3 > /sys/class/gpio/export 2>/dev/null && echo out > /sys/class/gpio/gpio3/direction 2>/dev/null
   fi
 
   hold_count=0
-  threshold=6  # 6 verificações x 500ms = 3.0 segundos contínuos
+  threshold=6  # 6 checks x 500ms = 3.0 continuous seconds
 
   while true; do
     if is_button_pressed; then
       hold_count=$((hold_count + 1))
 
       if [ $hold_count -ge $threshold ]; then
-        log_button "[!] Botao SETUP mantido por 3 segundos! Disparando chaveamento de rede..."
+        log_button "[!] SETUP button held for 3 seconds! Triggering network toggle..."
 
-        current_mode="$(cat "$MODE_FILE" 2>/dev/null || echo 'desconhecido')"
+        current_mode="$(cat "$MODE_FILE" 2>/dev/null || echo 'unknown')"
         if [ "$current_mode" = "ap" ]; then
-          log_button "[+] Saindo de Hotspot AP -> Solicitando conexao como Cliente Wi-Fi..."
+          log_button "[+] Exiting AP Hotspot -> Requesting connection as Wi-Fi Client..."
           [ -x "$NET_SCRIPT" ] && "$NET_SCRIPT" client &
         else
-          log_button "[!] Chaveando para Modo Ponto de Acesso (Hotspot de Recuperacao)..."
-          # Pisca 6 vezes em azul antes de chavear para AP
+          log_button "[!] Switching to Access Point Mode (Recovery Hotspot)..."
+          # Blink 6 times in blue before switching to AP
           blink_feedback 6 blue
           [ -x "$NET_SCRIPT" ] && "$NET_SCRIPT" ap &
         fi
 
-        # Aguarda soltar o botão antes de continuar para evitar múltiplos disparos
+        # Debounce: wait until button is released before continuing
         while is_button_pressed; do
           usleep 500000 2>/dev/null || sleep 1
         done
@@ -111,19 +111,19 @@ monitor_loop() {
 status() {
   pid="$(cat "$PIDFILE" 2>/dev/null)"
   if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
-    echo "PID: $pid (Monitorando botao SETUP em GPIO 2)"
+    echo "PID: $pid (Monitoring SETUP button on GPIO 2)"
     return 0
   fi
-  echo "Parado"
+  echo "Stopped"
   return 1
 }
 
 start() {
   if status >/dev/null 2>&1; then
-    echo "[-] Monitor do botao ja esta em execucao."
+    echo "[-] Button monitor is already running."
     return 0
   fi
-  echo "Iniciando monitoramento do botao SETUP (GPIO 2)..."
+  echo "Starting SETUP button monitor (GPIO 2)..."
   monitor_loop </dev/null >/dev/null 2>&1 &
   echo "$!" > "$PIDFILE"
 }

@@ -1,5 +1,5 @@
 #!/bin/sh
-source ./func.cgi
+. ./func.cgi
 require_auth
 
 MSG_OK=""
@@ -7,7 +7,7 @@ MSG_ERR=""
 
 if [ "$REQUEST_METHOD" = "POST" ]; then
   if ! verify_csrf; then
-    MSG_ERR="Token de segurança (CSRF) inválido. Recarregue a página."
+    MSG_ERR="Invalid CSRF security token. Please refresh the page."
   else
     case "$F_form_action" in
       set_sys)
@@ -21,7 +21,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
           echo "$clean_host" > /etc/hostname
           hostname "$clean_host" 2>/dev/null
         fi
-        MSG_OK="Configurações de fuso horário e hostname salvas com sucesso."
+        MSG_OK="Timezone and hostname configuration saved successfully."
         ;;
       sync_ntp)
         if [ -x "$SCRIPT_DIR/02-ntpd" ]; then
@@ -30,7 +30,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
           killall ntpd 2>/dev/null
           ntpd -p pool.ntp.org -p time.google.com -p a.st1.ntp.br -p b.st1.ntp.br &
         fi
-        MSG_OK="Sincronização de horário via NTP iniciada em segundo plano."
+        MSG_OK="NTP clock synchronization initiated in background."
         ;;
       apply_cfg)
         h_en=0
@@ -40,15 +40,15 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         if [ -f /etc/fang_hacks.cfg ]; then
           sed -i "s/^HACKS_ENABLED=.*/HACKS_ENABLED=$h_en/; s/^DISABLE_CLOUD=.*/DISABLE_CLOUD=$c_dis/" /etc/fang_hacks.cfg
         fi
-        MSG_OK="Parâmetros de inicialização salvos em /etc/fang_hacks.cfg."
+        MSG_OK="Startup parameters saved to /etc/fang_hacks.cfg."
         ;;
     esac
   fi
 fi
 
-[ -f /etc/fang_hacks.cfg ] && source /etc/fang_hacks.cfg
-[ -f "$CAMERA_CONF" ] && source "$CAMERA_CONF"
-[ -f /etc/camera.conf ] && source /etc/camera.conf
+[ -f /etc/fang_hacks.cfg ] && . /etc/fang_hacks.cfg
+[ -f "$CAMERA_CONF" ] && . "$CAMERA_CONF"
+[ -f /etc/camera.conf ] && . /etc/camera.conf
 
 RTSP_WIDTH="${RTSP_WIDTH:-1920}"
 RTSP_HEIGHT="${RTSP_HEIGHT:-1080}"
@@ -69,11 +69,11 @@ fi
 if [ "$RTSP_AUTH_ENABLED" = "1" ] && [ -n "$RTSP_USER" ]; then
   RTSP_URL_DISPLAY="rtsp://${RTSP_USER}:******@${CAM_IP}${PORT_STR}/${RTSP_PATH}"
   RTSP_URL_COPY="rtsp://${RTSP_USER}:${RTSP_PASS}@${CAM_IP}${PORT_STR}/${RTSP_PATH}"
-  RTSP_AUTH_BADGE="<span class='badge badge-success'>Com Senha (${RTSP_USER})</span>"
+  RTSP_AUTH_BADGE="<span class='badge badge-success'>Password Protected (${RTSP_USER})</span>"
 else
   RTSP_URL_DISPLAY="rtsp://${CAM_IP}${PORT_STR}/${RTSP_PATH}"
   RTSP_URL_COPY="$RTSP_URL_DISPLAY"
-  RTSP_AUTH_BADGE="<span class='badge badge-warn'>Sem Senha</span>"
+  RTSP_AUTH_BADGE="<span class='badge badge-warn'>No Password</span>"
 fi
 
 RTSP_PID=""
@@ -89,7 +89,7 @@ fi
 if [ -n "$RTSP_PID" ]; then
   RTSP_STATUS_BADGE="<span class='badge badge-success'>ONLINE (${RTSP_PID})</span>"
 else
-  RTSP_STATUS_BADGE="<span class='badge badge-danger'>PARADO</span>"
+  RTSP_STATUS_BADGE="<span class='badge badge-danger'>STOPPED</span>"
 fi
 
 # Memory calculation
@@ -103,10 +103,15 @@ MEM_PCT=$((MEM_USED_KB * 100 / MEM_TOTAL_KB))
 MEM_TOTAL_MB=$((MEM_TOTAL_KB / 1024))
 MEM_USED_MB=$((MEM_USED_KB / 1024))
 
-# Wi-Fi info
+# Wi-Fi info (prefer procfs to avoid kernel log noise)
 WIFI_MODE="$(cat /var/run/wifi_mode 2>/dev/null || echo 'client')"
-WIFI_SSID="$(iwconfig wlan0 2>/dev/null | grep 'ESSID:' | cut -d'"' -f2)"
-WIFI_QUAL="$(iwconfig wlan0 2>/dev/null | grep -o 'Link Quality=[0-9/]*' | cut -d'=' -f2)"
+if [ -r /proc/net/rtl8188eu/wlan0/ap_info ]; then
+  WIFI_SSID="$(grep '^SSID=' /proc/net/rtl8188eu/wlan0/ap_info 2>/dev/null | cut -d= -f2-)"
+  WIFI_QUAL="$(grep '^signal_qual:' /proc/net/rtl8188eu/wlan0/rx_signal 2>/dev/null | cut -d: -f2)%"
+else
+  WIFI_SSID="$(iwconfig wlan0 2>/dev/null | grep 'ESSID:' | cut -d'"' -f2)"
+  WIFI_QUAL="$(iwconfig wlan0 2>/dev/null | grep -o 'Link Quality=[0-9/]*' | cut -d'=' -f2)"
+fi
 WIFI_MAC="$(ifconfig wlan0 2>/dev/null | awk '/HWaddr/ {print $5}')"
 if [ "$WIFI_MODE" = "ap" ]; then
   [ -z "$WIFI_SSID" ] && WIFI_SSID="$(grep '^ssid=' /var/run/hostapd.conf 2>/dev/null | cut -d= -f2-)"
@@ -132,14 +137,14 @@ CUR_HOST="$(cat /etc/hostname 2>/dev/null)"
 [ -z "$CUR_HOST" ] && CUR_HOST="$(hostname 2>/dev/null)"
 [ -z "$CUR_HOST" ] && CUR_HOST="iSmartCam"
 
-# Escapamento prévio de strings para integridade no template HTML
+# String escaping for HTML template
 ESC_HOST="$(html_escape "$CUR_HOST")"
 ESC_TZ="$(html_escape "$CUR_TZ")"
-ESC_SSID="$(html_escape "${WIFI_SSID:-Desconectado}")"
+ESC_SSID="$(html_escape "${WIFI_SSID:-Disconnected}")"
 ESC_RTSP_DISPLAY="$(html_escape "$RTSP_URL_DISPLAY")"
 ESC_RTSP_COPY="$(html_escape "$RTSP_URL_COPY")"
 
-render_header "Painel Principal" "status"
+render_header "System Dashboard" "status"
 
 if [ -n "$MSG_OK" ]; then
   echo "<div class='alert alert-success'>$(html_escape "$MSG_OK")</div>"
@@ -151,7 +156,7 @@ fi
 cat << EOF
 <div class="grid">
   <div class="card" style="margin-bottom:0;">
-    <div class="kpi-label">Streaming RTSP</div>
+    <div class="kpi-label">RTSP Streaming</div>
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:0.5rem;">
       <div class="kpi-val">${RTSP_WIDTH}x${RTSP_HEIGHT}</div>
       ${RTSP_STATUS_BADGE}
@@ -160,17 +165,17 @@ cat << EOF
   </div>
 
   <div class="card" style="margin-bottom:0;">
-    <div class="kpi-label">Memória RAM do Sistema</div>
+    <div class="kpi-label">System RAM Memory</div>
     <div style="display:flex;align-items:center;justify-content:space-between;">
       <div class="kpi-val">${MEM_USED_MB} / ${MEM_TOTAL_MB} MB</div>
-      <span class="badge badge-muted">${MEM_PCT}% em uso</span>
+      <span class="badge badge-muted">${MEM_PCT}% in use</span>
     </div>
     <div class="progress"><div class="progress-bar" style="width:${MEM_PCT}%;"></div></div>
-    <div class="kpi-sub">Livre + Cache: $((MEM_AVAIL_KB / 1024)) MB</div>
+    <div class="kpi-sub">Available + Buffers: $((MEM_AVAIL_KB / 1024)) MB</div>
   </div>
 
   <div class="card" style="margin-bottom:0;">
-    <div class="kpi-label">Conexão Wi-Fi</div>
+    <div class="kpi-label">Wi-Fi Connection</div>
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:0.4rem;">
       <div class="kpi-val">${ESC_SSID}</div>
       <span class="badge badge-success">${WIFI_QUAL:-OK}</span>
@@ -179,7 +184,7 @@ cat << EOF
   </div>
 
   <div class="card" style="margin-bottom:0;">
-    <div class="kpi-label">Uptime &amp; Carga CPU</div>
+    <div class="kpi-label">Uptime &amp; CPU Load</div>
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:0.4rem;">
       <div class="kpi-val">${UPTIME_CLEAN}</div>
       <span class="badge badge-muted">FW ${FW_VER}</span>
@@ -190,16 +195,16 @@ cat << EOF
 
 <div class="card">
   <div class="card-header">
-    <div class="card-title">Endereço de Streaming RTSP</div>
-    <a href="/cgi-bin/camera" class="btn btn-sm">Configurar Vídeo &amp; Senha RTSP</a>
+    <div class="card-title">RTSP Streaming Endpoint</div>
+    <a href="/cgi-bin/camera" class="btn btn-sm">Configure Video &amp; RTSP Password</a>
   </div>
   <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.75rem;">
     <div>
-      <span style="color:var(--text-muted);font-size:0.85rem;margin-right:0.5rem;">URL do Stream:</span>
+      <span style="color:var(--text-muted);font-size:0.85rem;margin-right:0.5rem;">Stream URL:</span>
       <span class="code-inline">${ESC_RTSP_DISPLAY}</span>
     </div>
     <div style="display:flex;gap:0.5rem;">
-      <button type="button" class="btn btn-secondary btn-sm" onclick="copyText('${ESC_RTSP_COPY}', this)">Copiar URL Completa</button>
+      <button type="button" class="btn btn-secondary btn-sm" onclick="copyText('${ESC_RTSP_COPY}', this)">Copy Complete URL</button>
     </div>
   </div>
 </div>
@@ -207,37 +212,37 @@ cat << EOF
 <div class="grid-2">
   <div class="card" style="margin-bottom:0;">
     <div class="card-header">
-      <div class="card-title">Identificação e Horário</div>
-      <span class="badge badge-muted">$(date '+%d/%m/%Y %H:%M:%S')</span>
+      <div class="card-title">System Identity &amp; Time</div>
+      <span class="badge badge-muted">$(date '+%Y-%m-%d %H:%M:%S')</span>
     </div>
     <form method="post" action="/cgi-bin/status">
       <input type="hidden" name="csrf" value="${CSRF_TOKEN}">
       <input type="hidden" name="form_action" value="set_sys">
       <div class="form-row">
         <div>
-          <label for="hostname">Nome do Dispositivo (Hostname)</label>
+          <label for="hostname">Device Name (Hostname)</label>
           <input type="text" id="hostname" name="hostname" value="${ESC_HOST}" required>
         </div>
         <div>
-          <label for="tz">Fuso Horário (POSIX TZ)</label>
+          <label for="tz">Timezone (POSIX TZ)</label>
           <input type="text" id="tz" name="tz" value="${ESC_TZ}" required>
         </div>
       </div>
       <div style="display:flex;gap:0.6rem;flex-wrap:wrap;">
-        <button type="submit" class="btn btn-sm">Salvar Alterações</button>
+        <button type="submit" class="btn btn-sm">Save Changes</button>
       </div>
     </form>
     <form method="post" action="/cgi-bin/status" style="margin-top:0.6rem;">
       <input type="hidden" name="csrf" value="${CSRF_TOKEN}">
       <input type="hidden" name="form_action" value="sync_ntp">
-      <button type="submit" class="btn btn-secondary btn-sm">Sincronizar Relógio via NTP Agora</button>
+      <button type="submit" class="btn btn-secondary btn-sm">Synchronize Clock via NTP Now</button>
     </form>
   </div>
 
   <div class="card" style="margin-bottom:0;">
     <div class="card-header">
-      <div class="card-title">Modo de Operação &amp; Nuvem</div>
-      <span class="badge badge-success">Isolamento Local</span>
+      <div class="card-title">Operating Mode &amp; Cloud</div>
+      <span class="badge badge-success">Local Isolation</span>
     </div>
     <form method="post" action="/cgi-bin/status">
       <input type="hidden" name="csrf" value="${CSRF_TOKEN}">
@@ -245,18 +250,18 @@ cat << EOF
       <div class="form-group">
         <label style="display:flex;align-items:center;gap:0.55rem;cursor:pointer;">
           <input type="checkbox" name="hacks_enable" value="1" $([ "${HACKS_ENABLED:-1}" = "1" ] && echo "checked")>
-          <span>Manter scripts customizados ativos no boot (<code>HACKS_ENABLED</code>)</span>
+          <span>Keep custom scripts active at boot (<code>HACKS_ENABLED</code>)</span>
         </label>
       </div>
       <div class="form-group">
         <label style="display:flex;align-items:center;gap:0.55rem;cursor:pointer;">
           <input type="checkbox" name="disable_cloud" value="1" $([ "${DISABLE_CLOUD:-1}" = "1" ] && echo "checked")>
-          <span>Desativar totalmente os serviços de nuvem Xiaomi no boot (<code>DISABLE_CLOUD</code>)</span>
+          <span>Completely disable Xiaomi cloud services at boot (<code>DISABLE_CLOUD</code>)</span>
         </label>
       </div>
       <div style="display:flex;gap:0.6rem;flex-wrap:wrap;margin-top:1rem;">
-        <button type="submit" class="btn btn-sm">Aplicar Configuração</button>
-        <a href="/cgi-bin/security" class="btn btn-secondary btn-sm">Auditoria &amp; Logs</a>
+        <button type="submit" class="btn btn-sm">Apply Configuration</button>
+        <a href="/cgi-bin/security" class="btn btn-secondary btn-sm">Audit &amp; Logs</a>
       </div>
     </form>
   </div>
@@ -264,7 +269,7 @@ cat << EOF
 
 <div class="card">
   <div class="card-header">
-    <div class="card-title">Armazenamento e Partições</div>
+    <div class="card-title">Storage &amp; Partition Layout</div>
     <span class="badge badge-muted">Kernel $(uname -r)</span>
   </div>
   <pre class="codebox">$(df -h)</pre>
@@ -272,7 +277,7 @@ cat << EOF
 
 <div class="card">
   <div class="card-header">
-    <div class="card-title">Processos em Execução</div>
+    <div class="card-title">Active Running Processes</div>
   </div>
   <pre class="codebox">$(ps)</pre>
 </div>

@@ -1,3 +1,7 @@
+/* ==============================================================================
+ * audio_diag.cpp - Low-level ALSA Mixer Diagnostic & Control Utility
+ * ==============================================================================
+ */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

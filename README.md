@@ -1,183 +1,189 @@
 # Xiaomi XiaoFang (iSmartCam 1080p) - Secure OS & Custom Firmware Project
 
-Repositório completo de engenharia reversa, recuperação, arquitetura e desenvolvimento de firmware customizado seguro para a câmera de segurança **Xiaomi XiaoFang 1080p** (também conhecida como **iSmartAlarm Spot** e baseada na mesma plataforma de hardware da **Wyze Cam v1**), equipada com o processador **Sonix SN98600** (ARM926EJ-S).
+Comprehensive embedded systems engineering, reverse engineering, security hardening, and custom firmware distribution for the **Xiaomi XiaoFang 1080p** IP security camera (also known as **iSmartAlarm Spot** and sharing hardware architecture with **Wyze Cam v1**), powered by the **Sonix SN98600** (ARM926EJ-S @ 402 MHz) SoC.
 
 ---
 
-## Sumário
-1. [Propósito do Projeto e Racionais da Customização](#1-propósito-do-projeto-e-racionais-da-customização)
-   - [Problemas do Firmware Original (Stock) da Xiaomi](#11-problemas-do-firmware-original-stock-da-xiaomi)
-   - [A Nova Abordagem: Firmware Aberto e 100% Local](#12-a-nova-abordagem-firmware-aberto-e-100-local)
-   - [Matriz de Prós e Contras](#13-matriz-de-prós-e-contras)
-2. [Requisito Obrigatório de Firmware (≤ 3.0.3.56) e Downgrade](#2-requisito-obrigatório-de-firmware--30356-e-downgrade)
-3. [Estrutura Completa do Repositório](#3-estrutura-completa-do-repositório)
-4. [Especificações Técnicas do Hardware](#4-especificações-técnicas-do-hardware)
-5. [Mapeamento de Memória e Estratégia Anti-Brick](#5-mapeamento-de-memória-e-estratégia-anti-brick)
-6. [Subssistemas de Hardware e Calibração](#6-subssistemas-de-hardware-e-calibração)
-   - [Vídeo (H.264 1080p30 via Aceleração de Hardware)](#61-vídeo-h264-1080p30-via-aceleração-de-hardware)
-   - [Áudio (ADC Sigma-Delta e Calibração de Ganho)](#62-áudio-adc-sigma-delta-e-calibração-de-ganho)
-   - [Visão Noturna (Filtro IR-Cut e Sensor LDR)](#63-visão-noturna-filtro-ir-cut-e-sensor-ldr)
-7. [Segurança e Diferenciais vs. Hacks Antigos](#7-segurança-e-diferenciais-vs-hacks-antigos)
-8. [Como Utilizar e Reproduzir](#8-como-utilizar-e-reproduzir)
-   - [Preparação Rápida de um Novo Cartão MicroSD](#81-preparação-rápida-de-um-novo-cartão-microsd)
-   - [Acesso ao Stream RTSP](#82-acesso-ao-stream-rtsp)
-   - [Integração com Home Assistant / Frigate](#83-integração-com-home-assistant--frigate)
-9. [Documentação Complementar](#9-documentação-complementar)
-10. [Agradecimentos e Créditos](#10-agradecimentos-e-créditos)
+## Table of Contents
+1. [Project Motivation & Architectural Rationale](#1-project-motivation--architectural-rationale)
+   - [Flaws in Vendor Stock Firmware](#11-flaws-in-vendor-stock-firmware)
+   - [The Decoupled Architecture: 100% Local & Autonomous](#12-the-decoupled-architecture-100-local--autonomous)
+   - [Architectural Comparison Matrix](#13-architectural-comparison-matrix)
+2. [Mandatory Firmware Prerequisite (≤ 3.0.3.56) & Recovery](#2-mandatory-firmware-prerequisite--30356--recovery)
+3. [Repository Layout](#3-repository-layout)
+4. [Hardware Specifications](#4-hardware-specifications)
+5. [Memory Map & Brick-Proof Safety Design](#5-memory-map--brick-proof-safety-design)
+6. [Hardware Subsystems & Signal Calibration](#6-hardware-subsystems--signal-calibration)
+   - [Video Pipeline (Hardware-Accelerated H.264 1080p30)](#61-video-pipeline-hardware-accelerated-h264-1080p30)
+   - [Audio Subsystem (Sigma-Delta ADC & DSP Acoustic Filter)](#62-audio-subsystem-sigma-delta-adc--dsp-acoustic-filter)
+   - [Night Vision Subsystem (IR-Cut Solenoid & LDR Sensor)](#63-night-vision-subsystem-ir-cut-solenoid--ldr-sensor)
+7. [Security Hardening vs. Legacy Hacks](#7-security-hardening-vs-legacy-hacks)
+8. [Deployment & Reproduction Guide](#8-deployment--reproduction-guide)
+   - [Rapid MicroSD Provisioning](#81-rapid-microsd-provisioning)
+   - [RTSP Streaming Access](#82-rtsp-streaming-access)
+   - [Home Assistant & Frigate NVR Integration](#83-home-assistant--frigate-nvr-integration)
+9. [Technical Documentation References](#9-technical-documentation-references)
+10. [Acknowledgements & Community Attribution](#10-acknowledgements--community-attribution)
 
 ---
 
-## 1. Propósito do Projeto e Racionais da Customização
+## 1. Project Motivation & Architectural Rationale
 
-O ecossistema original da câmera foi concebido exclusivamente para uso associado ao aplicativo para celular **Mi Home** (Xiaomi Home), dependente de servidores em nuvem proprietários da Xiaomi. 
+The camera's factory firmware was engineered exclusively for mobile pairing with the closed-source **Mi Home** application, binding functionality to vendor cloud infrastructure.
 
-Este projeto foi criado para **libertar o hardware dessa dependência**, transformando uma câmera proprietária e potencialmente descartável em uma **câmera de segurança IP autônoma, de padrão aberto (RFC 2326 RTSP), 100% local, altamente eficiente e segura**.
+This project **decouples the underlying hardware from proprietary cloud lock-in**, transforming a discarded consumer camera into a **standard-compliant (RFC 2326 RTSP), 100% local, resource-efficient, and secure IP camera**.
 
 ```mermaid
 flowchart TD
-    subgraph STOCK["FIRMWARE STOCK (Original Xiaomi)"]
-        A1["Sensor SC2135 + Microfone"] --> B1["Kernel + Daemons Proprietários<br>(iSC3S, miio_client, test_UP)"]
-        B1 --> C1["Servidores em Nuvem (China/AWS)<br>TUTK P2P / Mi Cloud"]
-        C1 --> D1["App Mi Home Fechado<br>(Latência, Assinatura, Risco de Descontinuação)"]
+    subgraph STOCK["STOCK VENDOR FIRMWARE (Xiaomi/Mi Home)"]
+        A1["SC2135 Sensor + ECM Mic"] --> B1["Kernel + Vendor Daemons<br>(iSC3S, miio_client, test_UP)"]
+        B1 --> C1["Remote Cloud Brokers (AWS/China)<br>Proprietary TUTK P2P Relay"]
+        C1 --> D1["Closed Mi Home App<br>(High Latency, Subscription Lock-In, EOL Risk)"]
     end
 
-    subgraph CUSTOM["NOSSA ABORDAGEM (100% Local & Segura)"]
-        A2["Sensor SC2135 + Microfone"] --> B2["Aceleração ISP/VC + Driver ALSA<br>(Ganhos Calibrados)"]
-        B2 --> C2["snx_rtsp_server_auth + Web Server<br>(Autenticação Digest & SHA3-512)"]
-        C2 --> D2["Rede Local Direta<br>(Home Assistant, Frigate, NVR, VLC, WebRTC)"]
+    subgraph CUSTOM["XIAOFANG SECURE OS (100% Local & Hardened)"]
+        A2["SC2135 Sensor + ECM Mic"] --> B2["Hardware ISP/VC + ALSA DSP Filter<br>(4th-order Butterworth HPF)"]
+        B2 --> C2["snx_rtsp_server_auth + Web Server<br>(Digest Auth & SHA3-512 Sessions)"]
+        C2 --> D2["Local Subnet Infrastructure<br>(Home Assistant, Frigate, NVR, VLC, WebRTC)"]
     end
 ```
 
 ---
 
-### 1.1 Problemas do Firmware Original (Stock) da Xiaomi
+### 1.1 Flaws in Vendor Stock Firmware
 
-1. **Obsolescência Programada e Descontinuação de Suporte:**
-   * Câmeras de gerações anteriores frequentemente perdem compatibilidade com novas versões do aplicativo Mi Home ou deixam de conectar quando servidores legados de autenticação são desativados pelo fabricante, transformando hardware funcional em lixo eletrônico.
-2. **Privacidade e Vigilância de Terceiros:**
-   * Todo o tráfego de áudio e vídeo trafega obrigatoriamente por infraestrutura de terceiros na nuvem (servidores na China e instâncias AWS), utilizando protocolos P2P fechados da TUTK (`libIOTCAPIs.so`, `libAVAPIs.so`). O usuário não tem auditoria nem controle sobre quem acessa suas imagens.
-3. **Incompatibilidade com o Ecossistema Open-Source e Automação Residencial:**
-   * O firmware stock não fornece suporte a protocolos padrão de mercado como **RTSP (Real-Time Streaming Protocol)** ou **ONVIF**. Não é possível integrá-la ao **Home Assistant**, **Frigate NVR** (para reconhecimento facial e de objetos por inteligência artificial), **Shinobi**, **Blue Iris** ou gravadores NVR locais.
-4. **Desperdício Extremo de Recursos de Hardware:**
-   * A câmera possui apenas 64 MB de memória RAM física (dos quais ~42 MB são utilizáveis pelo sistema operacional).
-   * O firmware stock carrega múltiplos processos pesados em segundo plano (`iSC3S`, `miio_client`, `test_UP`, `hotplug`, daemons de telemetria e logs), ocupando a memória e mantendo a CPU ARM9 constantemente sobrecarregada, o que gera calor elevado e travamentos intermitentes.
-5. **Latência Elevada e Dependência de Internet:**
-   * Para visualizar a imagem da câmera que está na mesma sala, o feed de vídeo precisa viajar até a nuvem e retornar ao smartphone. Se a conexão de internet cair (mesmo com a rede Wi-Fi local funcionando normalmente), o streaming é interrompido.
-6. **Vulnerabilidades de Segurança Conhecidas:**
-   * O firmware original mantém portas de rede abertas, serviços sem senha ou com credenciais estáticas de fábrica, expondo a rede local a riscos.
-
----
-
-### 1.2 A Nova Abordagem: Firmware Aberto e 100% Local
-
-Em resposta a esses problemas, desenvolvemos uma arquitetura independente com os seguintes pilares:
-
-* **Privacidade Absoluta (Zero Cloud / Zero Telemetria):** Nenhuma requisição ou pacote de dados sai da rede local. Todos os daemons de nuvem da Xiaomi foram completamente eliminados.
-* **Padrão Aberto RTSP:** Disponibiliza stream nativo de vídeo H.264 1080p a 30 FPS e áudio PCM G.711 A-law na porta padrão `554`, compatível universalmente com qualquer NVR, reprodutor ou central de automação.
-* **Segurança Reforçada:** Implementação de autenticação Digest no RTSP (`-A usuario:senha`), painel web protegido por hash criptográfico SHA3-512 com salt aleatório, tokens CSRF e bloqueio contra ataques de força bruta.
-* **Uso Cirúrgico dos Recursos:** O sistema livre de telemetria opera com consumo de CPU mínimo (~5% a 10% durante streaming contínuo) e deixa dezenas de megabytes de RAM livres, reduzindo drasticamente a temperatura de operação do chip Sonix SN98600.
-* **Controle Total do Hardware:** Ajustes finos do sensor em tempo real (visão noturna automática por sensor LDR, inversão de imagem 180°, brilho, contraste, WDR, redução de ruído 3D e calibração de ganho do microfone).
+1. **Vendor EOL & Cloud Deprecation:**
+   * Consumer IoT hardware frequently suffers premature obsolescence when vendors drop support for legacy SKUs or decommission legacy authentication servers.
+2. **Third-Party Telemetry & Privacy Exposure:**
+   * All audio and video streams traverse external cloud relays via proprietary TUTK protocols (`libIOTCAPIs.so`, `libAVAPIs.so`). Payloads cannot be audited or verified by end-users.
+3. **Incompatibility with Open NVR Standards:**
+   * Factory builds lack standard **RTSP (Real-Time Streaming Protocol)** and **ONVIF** interfaces, blocking direct integration with **Home Assistant**, **Frigate NVR**, **Shinobi**, or on-premise NVRs.
+4. **Severe Hardware Memory & CPU Saturation:**
+   * The Sonix SN98600 SoC integrates **64 MB of DDR RAM** (of which ~42 MB is allocatable by userland after ISP and VC memory reservations).
+   * Factory builds spawn memory-heavy background daemons (`iSC3S`, `miio_client`, `test_UP`), exhausting available memory, forcing page churn, and elevating ARM9 core temperatures.
+5. **High Latency & WAN Failure Sensitivity:**
+   * Viewing camera video from the same room still negotiates sessions through remote cloud relays. WAN outages cut off access entirely.
+6. **Known Security Vulnerabilities:**
+   * Unauthenticated Telnet and FTP servers remain exposed on the local network by default.
 
 ---
 
-### 1.3 Matriz de Prós e Contras
+### 1.2 The Decoupled Architecture: 100% Local & Autonomous
 
-| Critério | Firmware Stock (Xiaomi) | Hacks Legados (`fang-hacks`) | **Nossa Nova Abordagem** |
+* **Absolute Data Sovereignty (Zero Cloud / Zero Telemetria):** No packets leave the local subnet. All vendor cloud binaries are disabled at boot.
+* **Open Standard RTSP:** RFC 2326 compliant RTSP streaming server delivering 1080p30 H.264 video and 8 kHz G.711 A-law audio on standard port `554`.
+* **Security Hardening:** Digest authentication for RTSP streaming (`-A user:pass`), web management interface with SHA3-512 salted hashes, CSRF validation, and brute-force protection.
+* **Low Resource Footprint:** Idle CPU usage drops to ~5–10% with > 25 MB free RAM, keeping the SoC cool for continuous 24/7 recording.
+* **Complete Hardware Control:** Real-time ISP tuning (LDR-triggered night vision, image rotation, 3D noise reduction, dynamic range compression, and calibrated microphone gain).
+
+---
+
+### 1.3 Architectural Comparison Matrix
+
+| Criteria | Stock Firmware (Xiaomi) | Legacy Hacks (`fang-hacks`) | **XiaoFang Secure OS** |
 | :--- | :--- | :--- | :--- |
-| **Dependência de Nuvem** | Obrigatória (Mi Cloud / Servidores Externos) | Desativada via script em loop | **Zero Nuvem (100% autônoma e local)** |
-| **Protocolo de Vídeo** | Proprietário P2P fechado | RTSP (sem senha, vulnerável) | **RTSP RFC 2326 com Autenticação Digest** |
-| **Integração Home Assistant / NVR** | Impossível nativamente | Possível, mas insegura | **Nativa, segura e com latência mínima** |
-| **Segurança do Painel Web** | Inexistente (porta 80 com boa/applet) | Aberto sem senha, injeção de comandos | **Autenticação SHA3-512, CSRF e Anti-Bruteforce** |
-| **Captura de Áudio (Microfone)** | Funcional apenas no app Mi Home | Transmitia silêncio (ganho atenuado) | **Áudio calibrado (+28.5dB PGA, volume -23.6dB)** |
-| **Consumo de Memória / CPU** | Elevado (RAM quase esgotada) | Médio (scripts em polling contínuo) | **Mínimo (~5-10% CPU, dezenas de MB livres)** |
-| **Acesso Remoto fora de Casa** | Automático via app (através de servidores terceiros) | Inseguro (abertura de portas no roteador) | **Requer VPN privada (WireGuard/Tailscale)** |
-| **Risco de Inutilização (Brick)** | N/A (sistema fechado) | Médio (se scripts tocassem na flash) | **Zero (Boot isolado em MicroSD; flash intacta)** |
-
-> [!NOTE]
-> **Sobre o Acesso Remoto:** Enquanto a Xiaomi oferece acesso externo facilitado intermediado por seus servidores na nuvem, nossa abordagem prioriza a soberania e segurança dos dados. O acesso remoto fora de casa deve ser feito através de uma VPN pessoal e segura (como WireGuard ou Tailscale) instalada no roteador ou servidor doméstico, evitando qualquer exposição da câmera à internet pública.
+| **Cloud Dependency** | Mandatory (Mi Cloud / External Servers) | Disabled via loop scripts | **Zero Cloud (100% autonomous and local)** |
+| **Streaming Protocol** | Proprietary closed P2P | Unauthenticated RTSP | **RFC 2326 RTSP with Digest Authentication** |
+| **NVR / Home Assistant** | Incompatible | Vulnerable unauthenticated feed | **Native, low-latency, and authenticated** |
+| **Web Console Security** | None (unauthenticated Boa server) | Open without auth, shell injection | **SHA3-512 auth, CSRF tokens, brute-force defense** |
+| **Microphone Capture** | Functional only in Mi Home app | Muted / zero gain / acoustic popping | **Calibrated (+30dB Boost, Butterworth HPF, zero pops)** |
+| **Memory / CPU Overhead**| Severe (~100% RAM exhaustion) | Moderate (inefficient polling loops) | **Minimal (~5–10% CPU, >25 MB RAM free)** |
+| **Remote WAN Access** | Via vendor cloud servers | Insecure router port forwarding | **Secure private VPN (WireGuard / Tailscale)** |
+| **Brick Risk** | N/A (closed vendor image) | Moderate (scripts touching flash) | **Zero (MicroSD pivot; SPI NOR untouched)** |
 
 ---
 
-## 2. Requisito Obrigatório de Firmware (≤ 3.0.3.56) e Downgrade
+## 2. Mandatory Firmware Prerequisite (≤ 3.0.3.56) & Recovery
 
 > [!IMPORTANT]
-> **Único Requisito de Compatibilidade:** Para que o carregamento autônomo do XiaoFang Secure OS funcione pelo cartão MicroSD, a versão do firmware original instalado na memória interna da câmera deve ser **igual ou inferior a 3.0.3.56** (ex: `3.0.3.56`).
+> **Compatibility Prerequisite:** For the non-invasive MicroSD pivot bootloader to function, the internal SPI NOR firmware must be **version 3.0.3.56 or lower** (e.g., `3.0.3.56`).
 
-### Por que esse requisito existe?
-Nas versões de firmware de fábrica posteriores distribuídas pela Xiaomi (como 3.3.x ou superiores), o hook de inicialização automática via montagem de cartão MicroSD (`snx_autorun.sh`) foi intencionalmente bloqueado no sistema operacional da fabricante. Na versão **3.0.3.56**, esse vetor permanece ativo e desimpedido, permitindo acionar a transição de raiz (`pivot_root` / `chroot`) para o cartão MicroSD de forma 100% não-invasiva, sem necessidade de pinos UART, soldas ou risco de corrupção da memória Flash SPI.
+### Why is this version required?
+Subsequent vendor releases (such as 3.3.x+) intentionally patched out the automatic hotplug script execution vector (`snx_autorun.sh`). In build **3.0.3.56**, this vector remains operational, enabling a clean root transition (`pivot_root` / `chroot`) to the MicroSD card without requiring serial UART soldering, EEPROM programmers, or flash modification.
 
-### O que fazer se a câmera estiver em uma versão superior?
-Caso a sua câmera tenha sido atualizada pelo app oficial ou venha de fábrica com firmware mais recente, basta realizar o procedimento de **downgrade para a versão 3.0.3.56**:
+### How to recover/downgrade from newer firmware:
+If your device runs a newer vendor build, execute a factory recovery downgrade to **3.0.3.56**:
 
-1. Pegue um cartão MicroSD formatado em **FAT32**.
-2. Copie o arquivo oficial de downgrade [`FIRMWARE_660R.bin`](stock_firmware/downgrade_recovery/FIRMWARE_660R.bin) diretamente na **raiz do cartão**.
-3. Com a câmera desenergizada, insira o cartão MicroSD.
-4. Mantenha o **botão Setup/Reset** pressionado na base da câmera com um clipe.
-5. Conecte o cabo USB de energia mantendo o botão pressionado por **15 segundos** até o LED traseiro ficar amarelo constante (laranja fixo).
-6. Solte o botão e aguarde 2 minutos. A câmera gravará o firmware 3.0.3.56 e reiniciará automaticamente.
+1. Format a MicroSD card as **FAT32**.
+2. Copy the recovery image [`stock_firmware/downgrade_recovery/FIRMWARE_660R.bin`](stock_firmware/downgrade_recovery/FIRMWARE_660R.bin) into the **root directory** of the FAT32 volume.
+3. Power down the camera. Insert the card.
+4. Depress and hold the **Setup/Reset** button on the base with a paperclip.
+5. Connect 5V USB power while maintaining button pressure for **15 seconds** until the rear status LED turns solid yellow/orange.
+6. Release the button and wait approximately 2 minutes. The camera flashes the image, blinks, and reboots into build 3.0.3.56.
 
-Para o passo a passo completo e detalhado, consulte o **[Manual de Downgrade (stock_firmware/downgrade_recovery/README.md)](stock_firmware/downgrade_recovery/README.md)**.
+See **[`docs/GETTING_STARTED_FROM_SCRATCH.md`](docs/GETTING_STARTED_FROM_SCRATCH.md)** for exhaustive step-by-step instructions.
 
 ---
 
-## 3. Estrutura Completa do Repositório
-
-O projeto é rigorosamente organizado em diretórios funcionais e isolados:
+## 3. Repository Layout
 
 ```text
 xiaofang-secure-hacks/
 │
-├── prepare_sdcard.sh                     # Script mestre automatizado de particionamento e gravação de MicroSD
+├── prepare_sdcard.sh                     # Automated partitioner and MicroSD provisioner
+├── Makefile                              # Master build orchestration Makefile
 │
-├── custom_os/                            # Sistema Operacional Autônomo (XiaoFang Secure OS)
-│   ├── boot/                             # Scripts de disparo e transição de raiz (pivot_boot.sh, snx_autorun.sh)
-│   ├── buildroot_configs/                # Configuração do Buildroot para compilação customizada
-│   ├── rootfs_overlay/                   # Raiz completa do sistema (RootFS POSIX) com bibliotecas e serviços
-│   └── scripts/                          # Scripts auxiliares de build (setup_buildroot.sh)
+├── custom_os/                            # XiaoFang Secure OS standalone distribution
+│   ├── boot/                             # Bootloader trigger scripts (pivot_boot.sh, snx_autorun.sh)
+│   ├── buildroot_configs/                # Buildroot defconfig for ARM926EJ-S
+│   ├── rootfs_overlay/                   # POSIX rootfs tree (bin, sbin, etc, usr, www)
+│   └── scripts/                          # Automation and toolchain setup scripts
 │
-├── src/                                  # Código-fonte aberto compilável
-│   ├── snx_rtsp_server/                  # Servidor RTSP em C++ (Live555 + suporte a auth + calibração de ganho)
-│   │   ├── main.cpp                      # Ponto de entrada com argumentos de linha de comando
-│   │   ├── sn98600_record_audio.cpp      # Captura de áudio ALSA e injeção de ganhos de hardware
-│   │   ├── build.sh / Makefile           # Pipeline de compilação isolada dentro de build/
-│   │   └── include/                      # Cabeçalhos reconstruídos do chip Sonix SN98600
-│   ├── audio_diag.cpp                    # Ferramenta nativa de análise de áudio RMS e controle ALSA
-│   └── web_interface/                    # Backend e páginas da interface Web moderna (CGI seguro)
+├── src/                                  # Compilable C/C++ source code
+│   ├── Makefile                          # Source subsystem build orchestrator
+│   ├── snx_rtsp_server/                  # Live555-based RTSP streaming server with Digest Auth
+│   │   ├── main.cpp                      # Server entry point and CLI option parser
+│   │   ├── sn98600_record_audio.cpp      # ALSA capture and 4th-order Butterworth acoustic filter
+│   │   ├── build.sh / Makefile           # Isolated out-of-source compilation in build/
+│   │   └── include/                      # Cleaned Sonix SN98600 hardware headers
+│   ├── snx_snapshot/                     # Standalone on-demand snapshot capture utility
+│   ├── audio_diag/                       # ALSA audio diagnostic and mixer tuning utility
+│   └── web_interface/                    # CGI scripts and HTML5 management interface
 │
-├── stock_firmware/                       # Engenharia reversa e recuperação do firmware original
-│   ├── backup_flash_mtd/                 # Dump completo de 16MB das partições MTD da SPI Flash
-│   ├── downgrade_recovery/               # Imagem FIRMWARE_660R.bin (v3.0.3.56) e manual de downgrade
-│   ├── extracted_etc/                    # Configurações originais extraídas
-│   ├── hardware_binaries/                # Utilitários de hardware da Sonix (gpio, áudio)
-│   └── kernel_modules/                   # Drivers de kernel de hardware (.ko)
+├── tests/                                # Unit test suite for critical DSP and protocol modules
+│   ├── test_alaw.cpp                     # ITU-T G.711 A-law encoding validation
+│   ├── test_dsp_filter.cpp               # 4th-order Butterworth acoustic filter validation
+│   ├── test_h264_sps.cpp                 # H.264 SPS parsing and SDP parameterization check
+│   └── Makefile                          # Unit test build and execution target
 │
-├── homeassistant/                        # Integrações prontas para Home Assistant (go2rtc, generic camera)
-├── docs/                                 # Documentação técnica detalhada, arquitetura e tutoriais
-├── sdcard/                               # Gatilhos leves prontos para cópia manual no MicroSD (Partição 1 FAT32)
-├── .gitignore                            # Filtro estrito para dumps binários pesados e artefatos de build
-└── README.md                             # Documentação mestre e guia de referência
+├── stock_firmware/                       # Untouched vendor factory artifacts
+│   ├── backup_flash_mtd/                 # Bit-by-bit raw flash dumps (mtd0..mtd5, MD5SUMS)
+│   ├── downgrade_recovery/               # FIRMWARE_660R.bin (recovery downgrade image ≤ 3.0.3.56)
+│   ├── extracted_etc/                    # Unpacked stock /etc partition assets
+│   ├── hardware_binaries/                # Sonix platform utilities (gpio, audio)
+│   └── kernel_modules/                   # Hardware kernel drivers (.ko)
+│
+├── homeassistant/                        # Pre-configured Home Assistant integrations (go2rtc, generic camera)
+├── docs/                                 # Technical documentation, architectural studies & guides
+│   ├── AUDIO_CALIBRATION_AND_QUALITY_STUDY.md
+│   ├── EMBEDDED_LINUX_FIRMWARE_STUDY.md
+│   ├── GETTING_STARTED_FROM_SCRATCH.md
+│   ├── IMAGE_QUALITY_AND_NIGHT_VISION_STUDY.md
+│   └── MICROSD_INSTALLATION_GUIDE.md
+├── sdcard/                               # Lightweight triggers for manual MicroSD FAT32 deployment
+└── README.md                             # Primary repository overview and developer guide
 ```
 
 ---
 
-## 4. Especificações Técnicas do Hardware
+## 4. Hardware Specifications
 
-| Componente | Especificação Técnica | Observações de Engenharia |
+| Subsystem | Hardware Specification | Embedded Engineering Details |
 | :--- | :--- | :--- |
-| **SoC Principal** | **Sonix SN98600** (ARM926EJ-S @ ~400 MHz) | Arquitetura ARMv5TEJ, 16 KB I-Cache, 16 KB D-Cache, Little-Endian. |
-| **Memória RAM** | **64 MB DDR** (integrada no encapsulamento) | Particionada estaticamente: 10 MB (ISP), 12 MB (VC), ~42 MB utilizável pelo SO. |
-| **Sensor de Vídeo** | **SmartSens SC2135** (CMOS 1/2.7") | Resolução Full HD 1080p (1920x1080), obturador eletrônico rolling shutter. |
-| **Armazenamento** | **16 MB SPI NOR Flash** (`0x01000000` bytes) | Dividida em 6 partições MTD (`mtd0` a `mtd5`). |
-| **Conectividade** | **Realtek RTL8188EUS** (Wi-Fi 802.11b/g/n) | Módulo USB interno, antena interna integrada na carcaça. |
-| **Áudio** | ADC Sigma-Delta integrado + DAC R2R | Microfone de eletreto frontal e alto-falante traseiro (8 ohms, 1W). |
-| **Visão Noturna** | Filtro mecânico **IR-Cut** + LEDs IR 850 nm | Motor de passo comutador do filtro e sensor LDR (fotoresistor) na frente. |
-| **Porta de Expansão** | Slot para cartão **MicroSD** (TF Card) | Suporte a SDHC (testado com cartões de 8 GB a 32 GB). |
+| **Main SoC** | **Sonix SN98600** (ARM926EJ-S @ ~402 MHz) | ARMv5TEJ architecture, 16 KB I-Cache, 16 KB D-Cache, Little-Endian. |
+| **System RAM** | **64 MB DDR** (in-package integration) | Statically partitioned: 10 MB (ISP), 12 MB (VC), ~42 MB usable by Linux. |
+| **Image Sensor** | **SmartSens SC2135** (CMOS 1/2.7") | 1080p Full HD (1920x1080), electronic rolling shutter, $2.8\mu\text{m}$ pitch. |
+| **Onboard Flash**| **16 MB SPI NOR Flash** (`0x01000000` bytes) | Partitioned into 6 MTD blocks (`mtd0` through `mtd5`). |
+| **WLAN Module** | **Realtek RTL8188EUS** (802.11b/g/n) | USB 2.0 internal bus interface, integrated PCB trace antenna. |
+| **Audio I/O** | On-chip Sigma-Delta ADC + R2R DAC | Front electret condenser microphone (ECM) + 8-ohm 1W speaker. |
+| **Night Vision** | **IR-Cut Mechanical Solenoid** + 850 nm LEDs | Bi-stable solenoid actuator driven via GPIO; LDR photodiode sensor. |
+| **Storage Slot** | **MicroSD Card** (TF Card) | SDHC host interface (validated with 8 GB to 64 GB media). |
 
 ---
 
-## 5. Mapeamento de Memória e Estratégia Anti-Brick
+## 5. Memory Map & Brick-Proof Safety Design
 
-A memória Flash SPI NOR da câmera possui a seguinte organização:
+The 16 MB SPI NOR flash layout:
 
 ```text
 +-------------------------------------------------------------------------------------------------------+
@@ -190,120 +196,129 @@ A memória Flash SPI NOR da câmera possui a seguinte organização:
 +--------------+---------------+----------------+----------------+----------------+---------------------+
 ```
 
-### Regras de Ouro Anti-Brick:
-1. **`mtd0` (U-Boot) e `mtd3` (Rescue) são 100% Intocáveis:**
-   * O U-Boot inicializa a placa e, caso o botão de *Setup/Reset* físico seja mantido pressionado na ligação, ele automaticamente carrega a partição de emergência `mtd3` (Kernel + Ramdisk de resgate), permitindo reflash mesmo em caso de corrupção total do sistema operacional.
-2. **Backup Integral Bit-a-Bit Realizado:**
-   * Todas as partições estão salvas bit-a-bit em [`stock_firmware/backup_flash_mtd/`](stock_firmware/backup_flash_mtd/) e validadas por hashes criptográficos MD5 (`MD5SUMS`).
-3. **Ambiente de Teste 100% Isolado no MicroSD:**
-   * Antes de qualquer escrita definitiva na partição `mtd2`, o sistema roda inteiramente a partir da partição 2 do MicroSD (`/dev/mmcblk0p2`), montada como raiz (`/`). A memória flash interna fica em modo de leitura protegido.
+### Safety Rules:
+1. **`mtd0` (U-Boot) and `mtd3` (Rescue) are Untouched:**
+   * U-Boot initializes hardware and includes the emergency fallback to `mtd3` upon depressing Setup at boot.
+2. **Verified Flash Backups:**
+   * Bit-by-bit dumps of all partitions reside in [`stock_firmware/backup_flash_mtd/`](stock_firmware/backup_flash_mtd/) with verified MD5 checksums.
+3. **Isolated Test Execution on MicroSD:**
+   * Development and runtime operations run entirely from MicroSD Partition 2 (`ext2`), mounted as root (`/`). Internal SPI flash remains in read-only mode.
 
 ---
 
-## 6. Subssistemas de Hardware e Calibração
+## 6. Hardware Subsystems & Signal Calibration
 
-### 6.1 Vídeo (H.264 1080p30 via Aceleração de Hardware)
-* O fluxo de vídeo utiliza os módulos de hardware da Sonix: `snx_isp.ko` (Image Signal Processor) e `snx_vc.ko` (Video Codec).
-* Os quadros são capturados do sensor SC2135 em formato YUV420 e codificados diretamente pelo hardware em H.264 (AVC High Profile) a 1920x1080 @ 30 FPS com taxa de bits controlada entre 1500 e 2048 kbps.
-* O servidor RTSP recebe os quadros codificados via `/dev/video1` sem necessidade de processamento na CPU.
+### 6.1 Video Pipeline (Hardware-Accelerated H.264 1080p30)
+* Video streaming utilizes Sonix hardware modules: `snx_isp.ko` (Image Signal Processor) and `snx_vc.ko` (Video Codec).
+* Frames from the SC2135 sensor are encoded directly by hardware into H.264 (AVC High Profile) at 1920x1080 @ 25–30 FPS with rate-controlled bitrates between 1500 and 2048 kbps.
+* Encoded NAL units are ingested from `/dev/video1` without CPU software encoding overhead.
 
-### 6.2 Áudio (ADC Sigma-Delta e Calibração de Ganho)
-O áudio do microfone físico da câmera é digitalizado pelo conversor Sigma-Delta integrado (`snx_aud_sigma.ko`). 
+### 6.2 Audio Subsystem (Sigma-Delta ADC & DSP Acoustic Filter)
+Analog signals from the microphone are digitized by the integrated Sigma-Delta ADC (`snx_aud_sigma.ko`).
 
-Por padrão de fábrica, o ganho de pré-amplificação iniciava atenuado, gerando sinal inaudível (`-45.7 dB`). Calibramos os circuitos via ALSA e incorporamos diretamente no `snx_rtsp_server`:
+Factory configurations defaulted to muted gain stages, resulting in inaudible audio (`-45.7 dB`). We overhauled the audio pipeline in `sn98600_record_audio.cpp`:
 
 ```text
-[Microfone Físico] 
+[Electret Capsule] 
        │
        ▼
- [SIG Capture Boost: +30 dB] ──► [SIG Capture PGA: +28.5 dB] ──► [PCM Ch0 Gain: 20] ──► [G.711 A-law 64 kbps]
-                                                                                              │
-                                                                                              ▼
-                                                                           Stream RTSP: -23.6 dB (Nítido!)
+ [SIG Capture Boost: +30 dB] ──► [SIG Capture PGA: +28.5 dB] ──► [PCM Ch0 Gain: 20]
+                                                                        │
+                                                                        ▼
+                                                   [4th-Order Butterworth HPF @ 220 Hz]
+                                                   (Eliminates 50/60 Hz Hum: -48 dB)
+                                                                        │
+                                                                        ▼
+                                                   [Vocal Clarity Boost: +6.8 dB]
+                                                   (Soft Limiter to ±32700)
+                                                                        │
+                                                                        ▼
+                                                   [ITU-T G.711 A-law 64 kbps]
+                                                   Stream Level: -23.6 dB (Clean & Crisp!)
 ```
 
-* **Codec:** G.711 A-law (PCM 8 kHz, 1 canal mono, 64 kbps).
-* **Consumo de CPU:** < 1% (sem transcodificações pesadas).
-* **Nível Acústico:** Elevado de `-45.7 dB` (silêncio) para **`-23.6 dB`** com pico em **`-9.9 dB`** (volume nítido de transmissão sem distorção).
+* **Codec:** ITU-T G.711 A-law (PCM 8 kHz, 1 channel mono, 64 kbps).
+* **CPU Consumption:** < 0.2% on ARM9.
+* **Acoustic Improvements:** 50 Hz/60 Hz hum suppressed by **-48 dB**; vocal formants boosted by **+236%**; popping artifacts completely eliminated via `SCHED_FIFO` real-time scheduling.
 
-### 6.3 Visão Noturna (Filtro IR-Cut e Sensor LDR)
-* **Sensor de Luz Ambiente (LDR):** Leitura direta via registrador GPIO (`gpio_aud read 2`). Retorna `1` (dia/claro) e `0` (noite/escuro).
-* **Filtro Mecânico IR-Cut:** Acionado por motor eletromecânico via GPIO. Durante o dia, bloqueia a luz infravermelha para manter as cores naturais. À noite, o filtro é recolhido e os LEDs IR de 850 nm são ligados.
-* **Automação:** O serviço [`fang-ir-control`](src/web_interface/camera) monitora o LDR e comuta automaticamente os modos, além de permitir forçar dia ou noite via painel web.
-
----
-
-## 7. Segurança e Diferenciais vs. Hacks Antigos
-
-Os hacks comunitários legados (como o `fang-hacks` original de 2016) possuíam vulnerabilidades severas que foram corrigidas neste projeto:
-
-1. **Painel Web com Autenticação Forte:**
-   * Substituição de páginas abertas por autenticação obrigatória via formulário protegido por **SHA3-512 com salt**, cookies com atributos de proteção `HttpOnly; SameSite=Strict` e tokens **CSRF** em formulários.
-2. **Proteção Anti-Brute-Force:**
-   * Bloqueio temporário automático de conexões após 5 tentativas incorretas de senha.
-3. **Eliminação de Command Injection:**
-   * No hack original, `func.cgi` realizava `eval` direto de parâmetros da URL. Reescrevemos o backend em shell com validação estrita de tipos e sanitização contra injeção de comandos.
-4. **RTSP com Senha (Digest Authentication):**
-   * O servidor original transmitia sem proteção para qualquer IP na rede. O novo binário [`snx_rtsp_server_auth`](src/snx_rtsp_server/main.cpp) exige credenciais (`-A usuario:senha`).
-5. **Fechamento de Portas Inseguras:**
-   * Servidor FTP desprotegido (`ftpd`) e Telnet em texto puro foram desativados em favor do SSH criptografado (`dropbear`).
+### 6.3 Night Vision Subsystem (IR-Cut Solenoid & LDR Sensor)
+* **Ambient Light Sensor (LDR):** Sampled via `gpio_aud read 2` (1 = Day, 0 = Night).
+* **Mechanical IR-Cut Solenoid:** Driven via GPIO. Daylight engages the filter to preserve accurate color spectrum. Night retracts the filter and energizes 850 nm IR LEDs.
+* **Autonomous Controller:** `/usr/bin/fang-ir-control` samples the LDR with 4-second hysteresis debouncing to prevent relay chatter from transient shadows or headlights.
 
 ---
 
-## 8. Como Utilizar e Reproduzir
+## 7. Security Hardening vs. Legacy Hacks
 
-### 8.1 Preparação Rápida de um Novo Cartão MicroSD
+Legacy community hacks (such as original `fang-hacks` from 2016) suffered from serious security vulnerabilities remediated in this project:
+
+1. **Authenticated Web Management:**
+   * Replaced unauthenticated CGI scripts with session-based authentication featuring **SHA3-512 with random salts**, `HttpOnly; SameSite=Strict` cookies, and **CSRF tokens** on all state-modifying POST requests.
+2. **Brute-Force Rate Limiting:**
+   * Client IP lockout enforced after 5 failed password attempts.
+3. **Command Injection Elimination:**
+   * Rewrote CGI backends with strict parameter type checking, completely eliminating `eval` usage.
+4. **RTSP Digest Authentication:**
+   * Replaced unauthenticated streams with [`snx_rtsp_server_auth`](src/snx_rtsp_server/main.cpp), enforcing RFC 2617 credentials (`-A user:pass`).
+5. **Closing Insecure Ports:**
+   * Unauthenticated Telnet (port 23) and anonymous FTP (port 21) are stopped and disabled in favor of encrypted SSH (`dropbear`, port 22).
+
+---
+
+## 8. Deployment & Reproduction Guide
+
+### 8.1 Rapid MicroSD Provisioning
 
 > [!NOTE]
-> Lembre-se: certifique-se de que a câmera esteja no firmware oficial **≤ 3.0.3.56** (consulte a [Seção 2](#2-requisito-obrigatório-de-firmware--30356-e-downgrade)).
+> Ensure the camera has factory firmware **≤ 3.0.3.56** (see [Section 2](#2-mandatory-firmware-prerequisite--30356--recovery)).
 
-Para criar um novo cartão microSD preparado a partir do Linux:
+To provision a fresh MicroSD card from a Linux workstation:
 
 ```bash
 cd xiaofang-secure-hacks
 sudo ./prepare_sdcard.sh /dev/sdX
 ```
-*(Substitua `/dev/sdX` pelo identificador do leitor de cartão, obtido com `lsblk`).*
+*(Replace `/dev/sdX` with your verified block device identifier from `lsblk`).*
 
-O script particionará o cartão em:
-* **Partição 1 (FAT32):** Gatilhos de boot e scripts de transição.
-* **Partição 2 (ext2):** RootFS completo e serviços do sistema operacional autônomo.
+The script creates:
+* **Partition 1 (FAT32):** Boot trigger files and offline Wi-Fi configuration (`wifi.txt`).
+* **Partition 2 (ext2):** Complete XiaoFang Secure OS root filesystem and services.
 
-Para detalhes passo a passo de primeiro pareamento em câmeras virgens, consulte o **[`TUTORIAL_DO_ZERO.md`](docs/TUTORIAL_DO_ZERO.md)**.
+See **[`docs/GETTING_STARTED_FROM_SCRATCH.md`](docs/GETTING_STARTED_FROM_SCRATCH.md)** for a full tutorial.
 
-### 8.2 Acesso ao Stream RTSP
+### 8.2 RTSP Streaming Access
 
-Após a câmera inicializar na rede Wi-Fi e obter um endereço IP (ex: `<IP_DA_CAMERA>`, como `192.168.1.100`):
+Once the camera associates with your Wi-Fi network and receives an IP (`<CAMERA_IP>`):
 
-#### No terminal do PC (via ffplay):
+#### Direct Playback (ffplay):
 ```bash
-ffplay -rtsp_transport tcp "rtsp://admin:ismart12@<IP_DA_CAMERA>:554/unicast"
+ffplay -rtsp_transport tcp "rtsp://admin:ismart12@<CAMERA_IP>:554/unicast"
 ```
 
-#### No VLC:
-1. Abra **Mídia -> Abrir Fluxo de Rede** (Ctrl + N).
-2. Digite: `rtsp://admin:ismart12@<IP_DA_CAMERA>:554/unicast`.
-3. Em *Mais Opções*, defina o transporte como TCP.
+#### Playback in VLC:
+1. Open **Media -> Open Network Stream** (Ctrl + N).
+2. Enter: `rtsp://admin:ismart12@<CAMERA_IP>:554/unicast`.
+3. In *Show More Options*, select TCP as transport.
 
-### 8.3 Integração com Home Assistant / Frigate
+### 8.3 Home Assistant & Frigate NVR Integration
 
-#### No `configuration.yaml` do Home Assistant:
+#### In Home Assistant (`configuration.yaml`):
 ```yaml
 camera:
   - platform: generic
-    name: "XiaoFang Câmera"
-    stream_source: "rtsp://admin:ismart12@<IP_DA_CAMERA>:554/unicast"
+    name: "XiaoFang Camera"
+    stream_source: "rtsp://admin:ismart12@<CAMERA_IP>:554/unicast"
     rtsp_transport: tcp
     verify_ssl: false
 ```
 
-#### No Frigate NVR (`config.yml`):
+#### In Frigate NVR (`config.yml`):
 ```yaml
 cameras:
   xiaofang:
     ffmpeg:
       inputs:
-        - path: rtsp://admin:ismart12@<IP_DA_CAMERA>:554/unicast
+        - path: rtsp://admin:ismart12@<CAMERA_IP>:554/unicast
           input_args: preset-rtsp-generic
           roles:
             - record
@@ -316,38 +331,39 @@ cameras:
 
 ---
 
-## 9. Documentação Complementar
+## 9. Technical Documentation References
 
-* **[Estudo Aprofundado do Firmware e Hardware (ESTUDO_FIRMWARE_LINUX_EMBARCADO.md)](docs/ESTUDO_FIRMWARE_LINUX_EMBARCADO.md):** Engenharia reversa completa da flash MTD, mapas de registradores, pipeline de compilação Buildroot e dimensionamento de memória.
-* **[Guia de Instalação e Preparação MicroSD (GUIA_INSTALACAO_MICROSD.md)](docs/GUIA_INSTALACAO_MICROSD.md):** Manual detalhado do particionamento, estrutura de arquivos e montagem do cartão.
-* **[Manual de Downgrade de Firmware (stock_firmware/downgrade_recovery/README.md)](stock_firmware/downgrade_recovery/README.md):** Procedimento de downgrade para a versão compatível 3.0.3.56.
-* **[Tutorial do Zero (TUTORIAL_DO_ZERO.md)](docs/TUTORIAL_DO_ZERO.md):** Manual prático para recuperar cartões e aplicar em novas câmeras de fábrica.
-* **[Instruções de Compilação do Servidor RTSP (BUILD_INSTRUCTIONS.md)](src/snx_rtsp_server/BUILD_INSTRUCTIONS.md):** Como compilar o código C++ com toolchain Bootlin uClibc e Live555.
+* **[Embedded Linux Firmware & Hardware Architecture Study (docs/EMBEDDED_LINUX_FIRMWARE_STUDY.md)](docs/EMBEDDED_LINUX_FIRMWARE_STUDY.md):** Complete MTD flash reverse engineering, register maps, Buildroot toolchain setup, and memory budgets.
+* **[Safe Test Boot & MicroSD Installation Guide (docs/MICROSD_INSTALLATION_GUIDE.md)](docs/MICROSD_INSTALLATION_GUIDE.md):** Detailed partitioning layout, filesystem hierarchies, and mounting procedures.
+* **[Factory Recovery & Getting Started Guide (docs/GETTING_STARTED_FROM_SCRATCH.md)](docs/GETTING_STARTED_FROM_SCRATCH.md):** Step-by-step instructions for bare-metal setup and unbricking.
+* **[Optical Pipeline Optimization & Night Vision Study (docs/IMAGE_QUALITY_AND_NIGHT_VISION_STUDY.md)](docs/IMAGE_QUALITY_AND_NIGHT_VISION_STUDY.md):** Register-level analysis of the Sonix hardware ISP, DRC, and dual day/night profiles.
+* **[Audio Calibration, DSP Filter & Architecture Study (docs/AUDIO_CALIBRATION_AND_QUALITY_STUDY.md)](docs/AUDIO_CALIBRATION_AND_QUALITY_STUDY.md):** Spectral FFT analysis, 4th-order Butterworth filter design, and ALSA driver tuning.
+* **[RTSP Server Compilation Instructions (src/snx_rtsp_server/BUILD_INSTRUCTIONS.md)](src/snx_rtsp_server/BUILD_INSTRUCTIONS.md):** Cross-compiling the C++ codebase with the Bootlin ARMv5 uClibc toolchain.
 
 ---
 
-## 10. Agradecimentos e Créditos
+## 10. Acknowledgements & Community Attribution
 
-Este projeto é fruto da evolução contínua da comunidade internacional de engenharia reversa e software livre. Expressamos nossa sincera gratidão aos desenvolvedores, pesquisadores e mantenedores de projetos cujos estudos, repositórios e atalhos tornaram estas customizações possíveis:
+This project builds upon reverse engineering discoveries and open-source contributions shared across the embedded Linux community:
 
 * **[Jan D. (@jandhe)](https://medium.com/@jandhe):**
-  * Pelo artigo de referência [*"How to re-purpose a useless iSmartAlarm SPOT (iSC5P) camera"*](https://medium.com/@jandhe/how-to-re-purpose-a-useless-ismartalarm-spot-isc5p-camera-dd68af31996c), pelas instruções claras do procedimento de downgrade de firmware para a versão `3.0.3.56` e pela preservação do binário de recuperação [`FIRMWARE_660R.bin`](stock_firmware/downgrade_recovery/FIRMWARE_660R.bin), permitindo restaurar a compatibilidade de autorun em câmeras com firmwares recentes bloqueados.
-* **[samtap](https://github.com/samtap) (Sam Taplin) & Comunidade [fang-hacks](https://github.com/samtap/fang-hacks):**
-  * Pelo trabalho pioneiro em 2016 de engenharia reversa da Xiaomi XiaoFang, descoberta da vulnerabilidade/porta de entrada via `snx_autorun.sh` na versão de firmware `3.0.3.56`, mapeamento dos primeiros pinos GPIO do sensor LDR e do motor IR-Cut, e criação do primeiro ecossistema comunitário de scripts para neutralizar os daemons de nuvem.
+  * Reference post [*"How to re-purpose a useless iSmartAlarm SPOT (iSC5P) camera"*](https://medium.com/@jandhe/how-to-re-purpose-a-useless-ismartalarm-spot-isc5p-camera-dd68af31996c), for recovery procedures and preserving [`FIRMWARE_660R.bin`](stock_firmware/downgrade_recovery/FIRMWARE_660R.bin).
+* **[samtap](https://github.com/samtap) (Sam Taplin) & [fang-hacks](https://github.com/samtap/fang-hacks) Community:**
+  * Pioneering reverse engineering of the Sonix SN98600 SoC in 2016, identifying the `snx_autorun.sh` entry point in build `3.0.3.56`, mapping GPIO registers, and demonstrating early cloud daemon neutralization.
 * **[davidjb](https://github.com/davidjb) (David Beitey):**
-  * Pelo repositório [`snx_rtsp_server`](https://github.com/davidjb/snx_rtsp_server), que adaptou os exemplos fechados da Sonix e integrou a biblioteca LIVE555 com o driver V4L2 do kernel Linux, estabelecendo a fundação para o streaming RTSP H.264 aberto nesta arquitetura.
+  * Creation of [`snx_rtsp_server`](https://github.com/davidjb/snx_rtsp_server), integrating Live555 with the Sonix V4L2 device nodes.
 * **[anmaped](https://github.com/anmaped) (Antônio):**
-  * Pelo projeto de pesquisa [`openfang`](https://github.com/anmaped/openfang), pelos testes de compilação de sistemas operacionais autônomos via Buildroot e pela minuciosa documentação das interfaces internas do SoC Sonix SN98600.
+  * The [`openfang`](https://github.com/anmaped/openfang) research project, Buildroot compilation tests, and memory mapping documentation.
 * **[alienatedsec](https://github.com/alienatedsec):**
-  * Pelos refinamentos e correções no [`snx_rtsp_server`](https://github.com/alienatedsec/snx_rtsp_server) na sincronização de buffers de vídeo e controle de framerate.
-* **Comunidade [LIVE555](http://www.live555.com/) (Live Networks, Inc.):**
-  * Pela implementação de referência robusta e em conformidade estrita com os padrões IETF de streaming multimídia em tempo real (RFC 2326 RTSP e RFC 3550 RTP/RTCP).
-* **Equipe do Projeto [Bootlin](https://toolchains.bootlin.com/) (antiga Free Electrons):**
-  * Pela disponibilização e manutenção pública de cross-toolchains modernos e de altíssima qualidade para arquiteturas legadas (`armv5-eabi` com uClibc), permitindo compilações limpas de binários C/C++ modernos para o kernel 2.6.35.12 da câmera.
-* **Mantenedores de Projetos Open-Source Essenciais:**
-  * **[BusyBox](https://busybox.net/):** Por fornecer o canivete suíço fundamental de utilitários UNIX com consumo de memória ínfimo.
-  * **[Dropbear SSH](https://matt.ucc.asn.au/dropbear/dropbear.html) (Matt Johnston):** Por disponibilizar um servidor SSH leve, moderno e seguro para sistemas embarcados com restrição severa de RAM.
-  * **[uClibc-ng](https://www.uclibc-ng.org/):** Pelo ecossistema de C Library enxuto para sistemas embarcados.
-  * **[FFmpeg Project](https://ffmpeg.org/):** Pelas ferramentas indispensáveis de validação de áudio, codecs e medição analítica de streams.
-* **Comunidades de Casa Inteligente e Vigilância Local:**
-  * Às comunidades do **[Home Assistant](https://www.home-assistant.io/)**, **[Frigate NVR](https://frigate.video/)** e **[go2rtc](https://github.com/AlexxIT/go2rtc)**, que mantêm vivo o ideal da soberania tecnológica, automação 100% local e privacidade doméstica.
+  * Buffer stabilization and framerate pacing improvements for [`snx_rtsp_server`](https://github.com/alienatedsec/snx_rtsp_server).
+* **[LIVE555 Streaming Media](http://www.live555.com/) (Live Networks, Inc.):**
+  * Standard-compliant RFC 2326 RTSP and RFC 3550 RTP/RTCP multimedia streaming engine.
+* **[Bootlin](https://toolchains.bootlin.com/):**
+  * Publicly maintained cross-compilation toolchains for legacy architectures (`armv5-eabi` with uClibc).
+* **Essential Open-Source Projects:**
+  * **[BusyBox](https://busybox.net/):** Lightweight UNIX utility suite for resource-constrained systems.
+  * **[Dropbear SSH](https://matt.ucc.asn.au/dropbear/dropbear.html) (Matt Johnston):** Memory-efficient SSH server for embedded Linux.
+  * **[uClibc-ng](https://www.uclibc-ng.org/):** Low-overhead C standard library.
+  * **[FFmpeg Project](https://ffmpeg.org/):** Audio/video validation, codec analysis, and diagnostics.
+* **Smart Home & Local Surveillance Communities:**
+  * **[Home Assistant](https://www.home-assistant.io/)**, **[Frigate NVR](https://frigate.video/)**, and **[go2rtc](https://github.com/AlexxIT/go2rtc)** for championing local data sovereignty and open automation.

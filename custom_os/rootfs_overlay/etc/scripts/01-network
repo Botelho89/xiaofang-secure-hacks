@@ -1,7 +1,7 @@
 #!/bin/sh
 # ==============================================================================
-# XiaoFang Secure OS - Gerenciador de Rede Wi-Fi com Failover Auto-AP
-# Suporta: Modo Cliente com fallback automático para Ponto de Acesso (Hotspot)
+# XiaoFang Secure OS - Wi-Fi Network Manager with Auto-AP Failover
+# Supports: Client Station mode with automatic fallback to Access Point (Hotspot)
 # ==============================================================================
 
 PIDFILE="/var/run/wpa_supplicant.pid"
@@ -20,20 +20,20 @@ get_mac_suffix() {
 }
 
 status() {
-  local mode="$(cat "$MODE_FILE" 2>/dev/null || echo 'desconhecido')"
+  local mode="$(cat "$MODE_FILE" 2>/dev/null || echo 'unknown')"
   local cur_ip="$(ifconfig wlan0 2>/dev/null | grep 'inet addr:' | cut -d: -f2 | awk '{print $1}')"
   local cur_ssid="$(grep '^SSID=' /proc/net/rtl8188eu/wlan0/ap_info 2>/dev/null | cut -d= -f2-)"
   [ -z "$cur_ssid" ] && cur_ssid="$(iwconfig wlan0 2>/dev/null | grep 'ESSID:' | cut -d'"' -f2)"
   
   if [ -z "$cur_ip" ]; then
-    echo "Rede offline (sem IP atribuido)"
+    echo "Network offline (no IP assigned)"
     return 1
   fi
   
   if [ "$mode" = "ap" ] || [ "$cur_ip" = "192.168.4.1" ]; then
-    echo "Modo: Ponto de Acesso (AP) | SSID: ${cur_ssid:-XiaoFang-Setup} | IP: 192.168.4.1"
+    echo "Mode: Access Point (AP) | SSID: ${cur_ssid:-XiaoFang-Setup} | IP: 192.168.4.1"
   else
-    echo "Modo: Cliente Wi-Fi | SSID: ${cur_ssid:-Conectado} | IP: $cur_ip"
+    echo "Mode: Wi-Fi Client | SSID: ${cur_ssid:-Connected} | IP: $cur_ip"
   fi
   return 0
 }
@@ -45,7 +45,7 @@ net_log() {
 }
 
 stop() {
-  echo "[+] Parando servicos de rede..."
+  echo "[+] Stopping network services..."
   fang-led blink-stop 2>/dev/null || true
   killall -9 hostapd wpa_supplicant udhcpc udhcpd 2>/dev/null || true
   rm -f "$PIDFILE" /var/run/hostapd.pid /var/run/udhcpc.pid /var/run/udhcpd.pid "$MODE_FILE" 2>/dev/null
@@ -56,7 +56,7 @@ start_ap() {
   local ap_ssid="XiaoFang-${suffix}"
   
   net_log "=========================================================="
-  net_log "[AP] Acionando Modo Ponto de Acesso (Hotspot de Recuperacao)"
+  net_log "[AP] Triggering Access Point Mode (Recovery Hotspot)"
   net_log "     SSID: $ap_ssid | IP: 192.168.4.1"
   net_log "=========================================================="
   
@@ -68,7 +68,7 @@ start_ap() {
   sleep 1
   ifconfig wlan0 192.168.4.1 netmask 255.255.255.0 up
   
-  # Gera configuração do hostapd para o driver Realtek rtl871xdrv (RTL8188EU)
+  # Generate hostapd configuration for Realtek rtl871xdrv (RTL8188EU)
   cat << EOF > /var/run/hostapd.conf
 interface=wlan0
 ctrl_interface=/var/run/hostapd
@@ -85,7 +85,7 @@ ignore_broadcast_ssid=0
 ssid=${ap_ssid}
 EOF
 
-  # Inicia hostapd dedicado da Realtek
+  # Start Realtek-specific hostapd binary
   mkdir -p /var/run/hostapd
   if [ -x /usr/sbin/hostapd ]; then
     /usr/sbin/hostapd -B -P /var/run/hostapd.pid /var/run/hostapd.conf >/dev/null 2>&1
@@ -93,7 +93,7 @@ EOF
     /sbin/hostapd -B -P /var/run/hostapd.pid /var/run/hostapd.conf >/dev/null 2>&1
   fi
 
-  # Inicia servidor DHCP local (udhcpd) para distribuir IPs na faixa 192.168.4.x
+  # Start local DHCP server (udhcpd) for 192.168.4.x subnet
   mkdir -p /var/lib/misc
   touch /var/lib/misc/udhcpd.leases
   if [ -f "$UDHCPD_CONF" ]; then
@@ -103,21 +103,21 @@ EOF
   fi
   
   echo "ap" > "$MODE_FILE"
-  # Hotspot ativo: LED permanece ACESO em Azul fixo conforme solicitado
+  # Hotspot active: Solid Blue LED indicator
   fang-led on blue 2>/dev/null || true
-  net_log "[AP] Hotspot ativo com sucesso!"
-  net_log "     Conecte seu celular ou computador na rede Wi-Fi '$ap_ssid'"
-  net_log "     Acesse no navegador: http://192.168.4.1/ (LED: Azul fixo)"
+  net_log "[AP] Hotspot started successfully!"
+  net_log "     Connect client device to Wi-Fi SSID '$ap_ssid'"
+  net_log "     Access web portal: http://192.168.4.1/ (LED: Solid Blue)"
   net_log "=========================================================="
 }
 
 start_client() {
   local target_ssid="$(grep -E '^[[:space:]]*ssid=' "$CONF_FILE" 2>/dev/null | head -n 1 | cut -d'"' -f2)"
-  net_log "[CLIENT] Tentando conexao como Cliente Wi-Fi (SSID: ${target_ssid:-desconhecido})..."
+  net_log "[CLIENT] Attempting connection as Wi-Fi Client (SSID: ${target_ssid:-unknown})..."
   stop
   sleep 1
   
-  # Inicia piscar em Laranja indicando tentativa de conexao em andamento
+  # Start Orange LED blink indicating Wi-Fi association in progress
   fang-led blink-start orange 250 2>/dev/null &
 
   ifconfig lo up 2>/dev/null
@@ -125,8 +125,8 @@ start_client() {
   
   wpa_supplicant -B -i wlan0 -c "$CONF_FILE" -P "$PIDFILE"
   
-  # Aguarda associacao Wi-Fi (link status RUNNING) por ate 10 segundos
-  net_log "[CLIENT] Aguardando autenticacao com roteador Wi-Fi..."
+  # Wait for Wi-Fi association (link status RUNNING) up to 10 seconds
+  net_log "[CLIENT] Waiting for router authentication..."
   local assoc_wait=0
   while [ "$assoc_wait" -lt 10 ]; do
     if ifconfig wlan0 2>/dev/null | grep -q "RUNNING"; then
@@ -136,11 +136,11 @@ start_client() {
     assoc_wait=$((assoc_wait + 1))
   done
 
-  # Inicia DHCP client em background (-b) para que nunca desista se o roteador demorar
-  net_log "[CLIENT] Solicitando IP via DHCP (udhcpc)..."
+  # Launch DHCP client in background (-b) to keep retrying if router is slow
+  net_log "[CLIENT] Requesting IP lease via DHCP (udhcpc)..."
   udhcpc -i wlan0 -b -p /var/run/udhcpc.pid -s "$SCRIPT_DHCP" >/dev/null 2>&1
   
-  # Aguarda ate 15 segundos para verificar se ja obteve o IP
+  # Wait up to 15 seconds to check if IP was obtained
   local wait_ip=0
   local cur_ip=""
   while [ "$wait_ip" -lt 15 ]; do
@@ -153,28 +153,28 @@ start_client() {
   done
 
   if [ -n "$cur_ip" ] && [ "$cur_ip" != "192.168.4.1" ]; then
-    # Conexao estabelecida: encerra o piscar e fixa LED em Laranja
+    # Link established: Stop blinking and switch to solid orange
     fang-led blink-stop 2>/dev/null || true
     fang-led on orange 2>/dev/null || true
-    net_log "[CLIENT] Conexao Wi-Fi estabelecida com sucesso! IP: $cur_ip (LED: Laranja fixo)"
+    net_log "[CLIENT] Wi-Fi connection established! IP: $cur_ip (LED: Solid Orange)"
     echo "client" > "$MODE_FILE"
     return 0
   else
-    # Ainda sem IP: mantem o DHCP rodando em background e sinaliza em Laranja
-    net_log "[-] [CLIENT] IP ainda nao concedido. DHCP continuara tentando em background..."
+    # Still waiting for DHCP lease: keep running in background
+    net_log "[-] [CLIENT] IP lease not yet acquired; DHCP client continuing in background..."
     return 0
   fi
 }
 
 start() {
-  # 1. Se o arquivo wpa_supplicant.conf contiver o placeholder padrao ou nao existir, ativa direto o AP
-  if [ ! -f "$CONF_FILE" ] || grep -q "SUA_REDE_WIFI" "$CONF_FILE" 2>/dev/null; then
-    echo "[!] Nenhuma rede Wi-Fi valida configurada em $CONF_FILE."
+  # 1. If wpa_supplicant.conf contains default placeholder or does not exist, trigger AP mode
+  if [ ! -f "$CONF_FILE" ] || grep -qE "YOUR_WIFI_SSID|SUA_REDE_WIFI" "$CONF_FILE" 2>/dev/null; then
+    echo "[!] No valid Wi-Fi credentials found in $CONF_FILE."
     start_ap
     return
   fi
 
-  # 2. Conecta como cliente no roteador configurado
+  # 2. Connect to configured wireless router
   start_client
 }
 

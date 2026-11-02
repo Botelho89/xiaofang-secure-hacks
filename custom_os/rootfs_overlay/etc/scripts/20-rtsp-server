@@ -1,11 +1,11 @@
 #!/bin/sh
 # ==============================================================================
-# 20-rtsp-server - Gerenciador do Servidor de Streaming RTSP (Sonix SN98600)
+# 20-rtsp-server - RTSP Streaming Server Manager (Sonix SN98600)
 # ==============================================================================
 PIDFILE="/var/run/rtsp-server.pid"
 CONF_FILE="/etc/camera.conf"
 
-[ -f "$CONF_FILE" ] && source "$CONF_FILE"
+[ -f "$CONF_FILE" ] && . "$CONF_FILE"
 
 RTSP_WIDTH="${RTSP_WIDTH:-1920}"
 RTSP_HEIGHT="${RTSP_HEIGHT:-1080}"
@@ -31,10 +31,10 @@ apply_isp()
     fi
   fi
 
-  # Aplica o perfil de imagem adequado
+  # Apply active image profile
   LDR="$(gpio_aud read 2 2>/dev/null)"
   if [ "$IR_MODE" = "night" ] || { [ "$IR_MODE" != "day" ] && [ "$LDR" = "0" ]; }; then
-    # Perfil Noturno
+    # Night Profile
     echo "0x0" > /proc/isp/filter/saturation 2>/dev/null
     printf "0x%x\n" "${NIGHT_BRIGHTNESS:-80}" > /proc/isp/filter/brightness 2>/dev/null
     printf "0x%x\n" "${NIGHT_CONTRAST:-34}" > /proc/isp/filter/contrast 2>/dev/null
@@ -46,7 +46,7 @@ apply_isp()
     echo "0x1" > /proc/isp/drc/enable 2>/dev/null
     printf "0x%x\n" "${NIGHT_DRC:-16}" > /proc/isp/drc/intensity 2>/dev/null
   else
-    # Perfil Diurno
+    # Day Profile
     printf "0x%x\n" "${DAY_SATURATION:-64}" > /proc/isp/filter/saturation 2>/dev/null
     printf "0x%x\n" "${DAY_BRIGHTNESS:-64}" > /proc/isp/filter/brightness 2>/dev/null
     printf "0x%x\n" "${DAY_CONTRAST:-32}" > /proc/isp/filter/contrast 2>/dev/null

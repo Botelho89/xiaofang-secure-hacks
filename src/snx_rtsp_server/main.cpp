@@ -651,7 +651,7 @@ int main(int argc, char** argv)
 				fprintf(stderr, "Exiting....  \n");		
 
 #if AUDIO_STREAM
-				if (audioES && audioES) 
+				if (audioES) 
 				{
 					Medium::close(audioES);
 				}

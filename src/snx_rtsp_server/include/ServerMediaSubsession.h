@@ -27,6 +27,7 @@ class BaseServerMediaSubsession
 {
 	public:
 		BaseServerMediaSubsession(StreamReplicator* replicator): m_replicator(replicator) {};
+		virtual ~BaseServerMediaSubsession() {};
 	
 	public:
 		static FramedSource* createSource(UsageEnvironment& env, FramedSource * videoES, int format,V4L2DeviceParameters params);
@@ -35,7 +36,7 @@ class BaseServerMediaSubsession
 		
 	protected:
 		StreamReplicator* m_replicator;
-
+		std::string m_auxLine;
 };
 
 // -----------------------------------------

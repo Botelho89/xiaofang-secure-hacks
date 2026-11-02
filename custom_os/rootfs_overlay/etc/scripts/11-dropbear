@@ -1,6 +1,6 @@
 #!/bin/sh
 # ==============================================================================
-# 11-dropbear - Servidor SSH / SCP Seguro
+# 11-dropbear - Secure SSH / SCP Server
 # ==============================================================================
 
 status()
@@ -17,7 +17,7 @@ start()
 {
   stop >/dev/null 2>&1
   mkdir -p /etc/dropbear
-  echo "Iniciando servidor SSH Dropbear na porta 22..."
+  echo "Starting SSH Dropbear daemon on port 22..."
   dropbear -R -B -p 22
 }
 
