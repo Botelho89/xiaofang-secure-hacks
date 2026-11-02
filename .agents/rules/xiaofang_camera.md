@@ -9,7 +9,7 @@ Este projeto contém o hack, customizações de sistema, compilação cruzada e 
 * **Acesso SSH**:
   * Usuário: `root`
   * Senha: `ismart12`
-  * Comando direto: `ssh -o StrictHostKeyChecking=no root@192.168.0.201`
+  * Comando direto: `sshpass -p ismart12 ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@192.168.0.201`
 * **Streaming RTSP (Porta 554)**:
   * URL Unicast: `rtsp://192.168.0.201/unicast`
   * URL Multicast: `rtsp://192.168.0.201/multicast`

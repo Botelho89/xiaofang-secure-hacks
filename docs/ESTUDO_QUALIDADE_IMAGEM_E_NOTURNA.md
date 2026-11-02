@@ -107,3 +107,4 @@ stateDiagram-v2
 | **Porta com luz acesa ao lado de cômodo escuro (> 100 dB)** | Sensor econômico SC2135 com faixa dinâmica linear única (~65 dB). | **True WDR Multi-Exposição (120-140 dB)**: O sensor dispara múltiplas exposições (curta e longa) no mesmo quadro e o ISP funde as duas. |
 | **Baixa sensibilidade em cômodos amplos (> 4 metros)** | Abertura f/2.8 e pixels de 2.8µm. | **Sensores BSI de Alta Sensibilidade (Sony STARVIS / Starlight)**: pixels maiores (3µm-4µm) e lentes f/1.4 a f/1.6 captam 4x mais luz residual. |
 | **Transição suave Dia / Noite** | Fotossensor LDR aciona filtro e perfis. | Histerese temporizada (3 a 5 segundos) para evitar "flicker" de relé por faróis de carros ou sombras passageiras. |
+

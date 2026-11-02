@@ -14,7 +14,7 @@ save_camera_conf()
 RTSP_WIDTH="${RTSP_WIDTH:-1920}"
 RTSP_HEIGHT="${RTSP_HEIGHT:-1080}"
 RTSP_BITRATE="${RTSP_BITRATE:-2048}"
-RTSP_FPS="${RTSP_FPS:-30}"
+RTSP_FPS="${RTSP_FPS:-25}"
 RTSP_QUEUE="${RTSP_QUEUE:-15}"
 RTSP_PORT="${RTSP_PORT:-554}"
 RTSP_PATH="${RTSP_PATH:-unicast}"
@@ -22,18 +22,26 @@ RTSP_AUDIO="${RTSP_AUDIO:-1}"
 RTSP_AUTH_ENABLED="${RTSP_AUTH_ENABLED:-0}"
 RTSP_USER="${RTSP_USER:-admin}"
 RTSP_PASS="${RTSP_PASS}"
+IR_MODE="${IR_MODE:-auto}"
 ISP_FLIP="${ISP_FLIP:-0x0}"
-ISP_BRIGHTNESS="${ISP_BRIGHTNESS:-64}"
-ISP_CONTRAST="${ISP_CONTRAST:-32}"
-ISP_SHARPNESS="${ISP_SHARPNESS:-3}"
-ISP_DRC="${ISP_DRC:-0x1}"
-ISP_NR3D="${ISP_NR3D:-0x1}"
 ISP_HZ="${ISP_HZ:-0x3c}"
 ISP_OSD="${ISP_OSD:-0x0}"
 ISP_OSD_TXT="${ISP_OSD_TXT:-XiaoFang}"
-IR_MODE="${IR_MODE:-auto}"
-ISP_GAMMA="${ISP_GAMMA:-120}"
-ISP_AE_OFFSET="${ISP_AE_OFFSET:-15}"
+DAY_BRIGHTNESS="${DAY_BRIGHTNESS:-64}"
+DAY_CONTRAST="${DAY_CONTRAST:-32}"
+DAY_SHARPNESS="${DAY_SHARPNESS:-3}"
+DAY_SATURATION="${DAY_SATURATION:-64}"
+DAY_GAMMA="${DAY_GAMMA:-100}"
+DAY_OFFSET="${DAY_OFFSET:-0}"
+DAY_NR3D="${DAY_NR3D:-32}"
+DAY_DRC="${DAY_DRC:-8}"
+NIGHT_BRIGHTNESS="${NIGHT_BRIGHTNESS:-80}"
+NIGHT_CONTRAST="${NIGHT_CONTRAST:-34}"
+NIGHT_SHARPNESS="${NIGHT_SHARPNESS:-2}"
+NIGHT_GAMMA="${NIGHT_GAMMA:-128}"
+NIGHT_OFFSET="${NIGHT_OFFSET:-25}"
+NIGHT_NR3D="${NIGHT_NR3D:-96}"
+NIGHT_DRC="${NIGHT_DRC:-16}"
 EOF
   chmod 600 "$CAMERA_CONF"
   if [ "$CAMERA_CONF" != "/etc/camera.conf" ]; then
@@ -82,6 +90,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
           MSG_OK="Configurações do servidor RTSP salvas e serviço reiniciado com sucesso!"
         fi
         ;;
+
       save_isp)
         case "$F_flip" in
           0x0|0x1|0x2|0x3) ISP_FLIP="$F_flip" ;;
@@ -89,26 +98,102 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         case "$F_ir_mode" in
           auto|day|night) IR_MODE="$F_ir_mode" ;;
         esac
-        b_val="$(printf '%s' "$F_brightness" | sed 's/[^0-9]//g')"
-        c_val="$(printf '%s' "$F_contrast" | sed 's/[^0-9]//g')"
-        s_val="$(printf '%s' "$F_sharpness" | sed 's/[^0-9]//g')"
-        [ -n "$b_val" ] && ISP_BRIGHTNESS="$b_val"
-        [ -n "$c_val" ] && ISP_CONTRAST="$c_val"
-        [ -n "$s_val" ] && ISP_SHARPNESS="$s_val"
-
-        if [ "$F_drc" = "0x0" ]; then ISP_DRC="0x0"; else ISP_DRC="0x1"; fi
-        if [ "$F_nr3d" = "0x0" ]; then ISP_NR3D="0x0"; else ISP_NR3D="0x1"; fi
         if [ "$F_hz" = "0x32" ]; then ISP_HZ="0x32"; else ISP_HZ="0x3c"; fi
         if [ -n "$F_osd" ]; then ISP_OSD="0x1"; else ISP_OSD="0x0"; fi
 
         clean_osd="$(printf '%s' "$F_osd_txt" | sed 's/[^a-zA-Z0-9 _.-]//g')"
         [ -n "$clean_osd" ] && ISP_OSD_TXT="$clean_osd"
 
+        # Perfil Diurno
+        val="$(printf '%s' "$F_day_brightness" | sed 's/[^0-9]//g')"
+        [ -n "$val" ] && DAY_BRIGHTNESS="$val"
+        val="$(printf '%s' "$F_day_contrast" | sed 's/[^0-9]//g')"
+        [ -n "$val" ] && DAY_CONTRAST="$val"
+        val="$(printf '%s' "$F_day_sharpness" | sed 's/[^0-9]//g')"
+        [ -n "$val" ] && DAY_SHARPNESS="$val"
+        val="$(printf '%s' "$F_day_saturation" | sed 's/[^0-9]//g')"
+        [ -n "$val" ] && DAY_SATURATION="$val"
+        val="$(printf '%s' "$F_day_gamma" | sed 's/[^0-9]//g')"
+        [ -n "$val" ] && DAY_GAMMA="$val"
+        val="$(printf '%s' "$F_day_offset" | sed 's/[^-0-9]//g')"
+        [ -n "$val" ] && DAY_OFFSET="$val"
+        val="$(printf '%s' "$F_day_nr3d" | sed 's/[^0-9]//g')"
+        [ -n "$val" ] && DAY_NR3D="$val"
+
+        # Perfil Noturno
+        val="$(printf '%s' "$F_night_brightness" | sed 's/[^0-9]//g')"
+        [ -n "$val" ] && NIGHT_BRIGHTNESS="$val"
+        val="$(printf '%s' "$F_night_contrast" | sed 's/[^0-9]//g')"
+        [ -n "$val" ] && NIGHT_CONTRAST="$val"
+        val="$(printf '%s' "$F_night_sharpness" | sed 's/[^0-9]//g')"
+        [ -n "$val" ] && NIGHT_SHARPNESS="$val"
+        val="$(printf '%s' "$F_night_gamma" | sed 's/[^0-9]//g')"
+        [ -n "$val" ] && NIGHT_GAMMA="$val"
+        val="$(printf '%s' "$F_night_offset" | sed 's/[^0-9]//g')"
+        [ -n "$val" ] && NIGHT_OFFSET="$val"
+        val="$(printf '%s' "$F_night_nr3d" | sed 's/[^0-9]//g')"
+        [ -n "$val" ] && NIGHT_NR3D="$val"
+        val="$(printf '%s' "$F_night_drc" | sed 's/[^0-9]//g')"
+        [ -n "$val" ] && NIGHT_DRC="$val"
+
         save_camera_conf
-        [ -x "$SCRIPT_DIR/20-rtsp-server" ] && "$SCRIPT_DIR/20-rtsp-server" apply_isp >/dev/null 2>&1
-        [ -x "$SCRIPT_DIR/21-ir-control" ] && "$SCRIPT_DIR/21-ir-control" start >/dev/null 2>&1
-        MSG_OK="Ajustes de imagem ISP e Visão Noturna aplicados em tempo real!"
+
+        # Aplica aos registradores da câmera em tempo real sem desconectar clientes
+        [ -n "$ISP_FLIP" ] && [ -w /proc/isp/mirror-flip/mode ] && echo "$ISP_FLIP" > /proc/isp/mirror-flip/mode 2>/dev/null
+        [ -n "$ISP_HZ" ] && [ -w /proc/isp/ae/light-freqency-hz ] && echo "$ISP_HZ" > /proc/isp/ae/light-freqency-hz 2>/dev/null
+        if [ -n "$ISP_OSD" ] && [ -w /proc/isp/osd/0/enable ]; then
+          if [ "$ISP_OSD" = "0x1" ] || [ "$ISP_OSD" = "1" ]; then
+            [ -n "$ISP_OSD_TXT" ] && echo "$ISP_OSD_TXT" > /proc/isp/osd/0/txt 2>/dev/null
+            echo "0x1" > /proc/isp/osd/0/timestamp 2>/dev/null
+            echo "0x1" > /proc/isp/osd/0/enable 2>/dev/null
+          else
+            echo "0x0" > /proc/isp/osd/0/enable 2>/dev/null
+          fi
+        fi
+
+        LDR="$(gpio_aud read 2 2>/dev/null)"
+        if [ "$IR_MODE" = "night" ] || { [ "$IR_MODE" != "day" ] && [ "$LDR" = "0" ]; }; then
+          # Aplica perfil noturno imediatamente
+          echo "0x0" > /proc/isp/filter/saturation 2>/dev/null
+          printf "0x%x\n" "${NIGHT_BRIGHTNESS:-80}" > /proc/isp/filter/brightness 2>/dev/null
+          printf "0x%x\n" "${NIGHT_CONTRAST:-34}" > /proc/isp/filter/contrast 2>/dev/null
+          printf "0x%x\n" "${NIGHT_GAMMA:-128}" > /proc/isp/filter/gamma 2>/dev/null
+          printf "0x%x\n" "${NIGHT_SHARPNESS:-2}" > /proc/isp/filter/sharpness 2>/dev/null
+          echo "${NIGHT_OFFSET:-25}" > /proc/isp/ae/offset 2>/dev/null
+          echo "0x1" > /proc/isp/nr3d/enable 2>/dev/null
+          printf "0x%x\n" "${NIGHT_NR3D:-96}" > /proc/isp/nr3d/intensity 2>/dev/null
+          echo "0x1" > /proc/isp/drc/enable 2>/dev/null
+          printf "0x%x\n" "${NIGHT_DRC:-16}" > /proc/isp/drc/intensity 2>/dev/null
+          if [ "$IR_MODE" = "night" ]; then
+            gpio_aud write 1 0 1 2>/dev/null
+            gpio_ms1 -n 2 -m 1 -v 0 2>/dev/null
+          fi
+        else
+          # Aplica perfil diurno imediatamente
+          printf "0x%x\n" "${DAY_SATURATION:-64}" > /proc/isp/filter/saturation 2>/dev/null
+          printf "0x%x\n" "${DAY_BRIGHTNESS:-64}" > /proc/isp/filter/brightness 2>/dev/null
+          printf "0x%x\n" "${DAY_CONTRAST:-32}" > /proc/isp/filter/contrast 2>/dev/null
+          printf "0x%x\n" "${DAY_GAMMA:-100}" > /proc/isp/filter/gamma 2>/dev/null
+          printf "0x%x\n" "${DAY_SHARPNESS:-3}" > /proc/isp/filter/sharpness 2>/dev/null
+          echo "${DAY_OFFSET:-0}" > /proc/isp/ae/offset 2>/dev/null
+          echo "0x1" > /proc/isp/nr3d/enable 2>/dev/null
+          printf "0x%x\n" "${DAY_NR3D:-32}" > /proc/isp/nr3d/intensity 2>/dev/null
+          echo "0x1" > /proc/isp/drc/enable 2>/dev/null
+          printf "0x%x\n" "${DAY_DRC:-8}" > /proc/isp/drc/intensity 2>/dev/null
+          if [ "$IR_MODE" = "day" ]; then
+            gpio_ms1 -n 2 -m 1 -v 1 2>/dev/null
+            gpio_aud write 1 0 0 2>/dev/null
+          fi
+        fi
+
+        # Recarrega o daemon fang-ir-control para sincronizar estado
+        if [ -x "$SCRIPT_DIR/21-ir-control" ]; then
+          "$SCRIPT_DIR/21-ir-control" restart >/dev/null 2>&1
+        fi
+
+        MSG_OK="Ajustes de imagem aplicados com sucesso aos registradores do sensor e salvos!"
         ;;
+
       restart_rtsp)
         if [ -x "$SCRIPT_DIR/20-rtsp-server" ]; then
           "$SCRIPT_DIR/20-rtsp-server" restart >/dev/null 2>&1
@@ -124,9 +209,11 @@ fi
 CUR_RES="${RTSP_WIDTH:-1920}x${RTSP_HEIGHT:-1080}"
 LDR_VAL="$(gpio_aud read 2 2>/dev/null)"
 if [ "$LDR_VAL" = "1" ]; then
-  LDR_STR="Claro (Ambiente Diurno)"
+  LDR_STR="☀️ Dia (Ambiente Iluminado)"
+  LDR_BADGE_CLASS="badge-success"
 else
-  LDR_STR="Escuro (Ambiente Noturno)"
+  LDR_STR="🌙 Noite (Infravermelho Ativo)"
+  LDR_BADGE_CLASS="badge-warn"
 fi
 
 CAM_IP="$(ifconfig wlan0 2>/dev/null | grep 'inet addr:' | cut -d: -f2 | awk '{print $1}')"
@@ -138,6 +225,8 @@ else
   FULL_RTSP="rtsp://${CAM_IP}${PORT_STR}/${RTSP_PATH}"
 fi
 
+TIMESTAMP="$(date +%s)"
+
 render_header "Câmera & RTSP" "camera"
 
 if [ -n "$MSG_OK" ]; then
@@ -148,200 +237,435 @@ if [ -n "$MSG_ERR" ]; then
 fi
 
 cat << EOF
+<div id="toast-msg" style="display:none;margin-bottom:1rem;"></div>
+
+<!-- CARD PREVIEW DA CÂMERA -->
 <div class="card">
   <div class="card-header">
-    <div class="card-title">URL Atual do Stream RTSP</div>
-    <form method="post" action="/cgi-bin/camera" style="margin:0;">
-      <input type="hidden" name="csrf" value="${CSRF_TOKEN}">
-      <input type="hidden" name="form_action" value="restart_rtsp">
-      <button type="submit" class="btn btn-secondary btn-sm">Reiniciar Servidor RTSP</button>
-    </form>
+    <div class="card-title">Preview da Câmera (Snapshot em Tempo Real)</div>
+    <div style="display:flex;gap:0.5rem;align-items:center;">
+      <span class="badge ${LDR_BADGE_CLASS}">${LDR_STR}</span>
+      <span class="badge badge-muted">Sensor SC2135</span>
+      <button type="button" class="btn btn-sm btn-secondary" onclick="refreshPreview(this)">🔄 Atualizar Preview</button>
+    </div>
+  </div>
+  <div style="text-align:center;background:#0b1329;border-radius:8px;padding:0.75rem;margin-bottom:0.85rem;min-height:220px;display:flex;align-items:center;justify-content:center;">
+    <img id="preview-img" src="/cgi-bin/snapshot.cgi?t=${TIMESTAMP}" style="max-width:100%;max-height:420px;border-radius:6px;box-shadow:0 4px 16px rgba(0,0,0,0.5);display:block;margin:0 auto;" alt="Preview da Câmera">
   </div>
   <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.75rem;">
-    <span class="code-inline">$(html_escape "$FULL_RTSP")</span>
-    <button type="button" class="btn btn-sm" onclick="copyText('$(html_escape "$FULL_RTSP")', this)">Copiar URL</button>
+    <div>
+      <div style="font-size:0.78rem;color:var(--text-muted);margin-bottom:0.25rem;">URL do Stream RTSP (H.264 @ ${RTSP_FPS:-25} FPS):</div>
+      <span class="code-inline">$(html_escape "$FULL_RTSP")</span>
+    </div>
+    <div style="display:flex;gap:0.4rem;">
+      <button type="button" class="btn btn-sm" onclick="copyText('$(html_escape "$FULL_RTSP")', this)">Copiar URL RTSP</button>
+      <form method="post" action="/cgi-bin/camera" style="margin:0;">
+        <input type="hidden" name="csrf" value="${CSRF_TOKEN}">
+        <input type="hidden" name="form_action" value="restart_rtsp">
+        <button type="submit" class="btn btn-secondary btn-sm">Reiniciar RTSP</button>
+      </form>
+    </div>
   </div>
 </div>
 
-<div class="grid-2">
-  <div class="card" style="margin-bottom:0;">
-    <div class="card-header">
-      <div class="card-title">Servidor RTSP &amp; Autenticação</div>
-      $( [ "$RTSP_AUTH_ENABLED" = "1" ] && echo "<span class='badge badge-success'>Digest Auth Ativo</span>" || echo "<span class='badge badge-warn'>Stream Aberto</span>" )
-    </div>
-    <form method="post" action="/cgi-bin/camera">
-      <input type="hidden" name="csrf" value="${CSRF_TOKEN}">
-      <input type="hidden" name="form_action" value="save_rtsp">
+<!-- FORMULÁRIO DE AJUSTES FINOS DE IMAGEM (DUPLO PERFIL DIA/NOITE) -->
+<form method="post" action="/cgi-bin/camera" id="isp-form">
+  <input type="hidden" name="csrf" value="${CSRF_TOKEN}">
+  <input type="hidden" name="form_action" value="save_isp">
 
-      <div class="form-group" style="background:rgba(15,23,42,0.5);padding:0.85rem;border-radius:8px;border:1px solid var(--border);">
-        <label style="display:flex;align-items:center;gap:0.55rem;cursor:pointer;margin-bottom:0.75rem;">
-          <input type="checkbox" name="auth_en" value="1" $( [ "$RTSP_AUTH_ENABLED" = "1" ] && echo "checked" )>
-          <strong>Exigir Usuário e Senha para assistir ao Stream RTSP</strong>
-        </label>
-        <div class="form-row" style="margin-bottom:0;">
-          <div>
-            <label for="rtsp_user">Usuário RTSP</label>
-            <input type="text" id="rtsp_user" name="rtsp_user" value="$(html_escape "${RTSP_USER:-admin}")">
-          </div>
-          <div>
-            <label for="rtsp_pass">Senha RTSP</label>
-            <div style="display:flex;gap:0.35rem;">
-              <input type="password" id="rtsp_pass" name="rtsp_pass" value="$(html_escape "$RTSP_PASS")" placeholder="Senha do stream">
-              <button type="button" class="btn btn-secondary btn-sm" onclick="togglePwd('rtsp_pass')">Ver</button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div class="form-row">
-        <div>
-          <label for="res">Resolução de Vídeo</label>
-          <select id="res" name="res">
-            <option value="1920x1080" $( [ "$CUR_RES" = "1920x1080" ] && echo "selected" )>1920x1080 (Full HD 1080p)</option>
-            <option value="1280x720" $( [ "$CUR_RES" = "1280x720" ] && echo "selected" )>1280x720 (HD 720p)</option>
-            <option value="640x480" $( [ "$CUR_RES" = "640x480" ] && echo "selected" )>640x480 (VGA)</option>
-          </select>
-        </div>
-        <div>
-          <label for="bitrate">Taxa de Bits (Bitrate)</label>
-          <select id="bitrate" name="bitrate">
-            <option value="512" $( [ "$RTSP_BITRATE" = "512" ] && echo "selected" )>512 kbps (Econômico)</option>
-            <option value="1024" $( [ "$RTSP_BITRATE" = "1024" ] && echo "selected" )>1024 kbps (Médio)</option>
-            <option value="2048" $( [ "$RTSP_BITRATE" = "2048" ] && echo "selected" )>2048 kbps (Padrão Recomendado)</option>
-            <option value="3072" $( [ "$RTSP_BITRATE" = "3072" ] && echo "selected" )>3072 kbps (Alta Qualidade)</option>
-            <option value="4096" $( [ "$RTSP_BITRATE" = "4096" ] && echo "selected" )>4096 kbps (Máximo)</option>
-          </select>
-        </div>
-      </div>
-
-      <div class="form-row">
-        <div>
-          <label for="fps">Quadros por Segundo (FPS)</label>
-          <select id="fps" name="fps">
-            <option value="10" $( [ "$RTSP_FPS" = "10" ] && echo "selected" )>10 FPS</option>
-            <option value="15" $( [ "$RTSP_FPS" = "15" ] && echo "selected" )>15 FPS</option>
-            <option value="20" $( [ "$RTSP_FPS" = "20" ] && echo "selected" )>20 FPS</option>
-            <option value="25" $( [ "$RTSP_FPS" = "25" ] && echo "selected" )>25 FPS</option>
-            <option value="30" $( [ "$RTSP_FPS" = "30" ] && echo "selected" )>30 FPS</option>
-          </select>
-        </div>
-        <div>
-          <label for="queue">Fila de Quadros (-Q)</label>
-          <select id="queue" name="queue">
-            <option value="5" $( [ "$RTSP_QUEUE" = "5" ] && echo "selected" )>5 quadros (Menor Latência)</option>
-            <option value="10" $( [ "$RTSP_QUEUE" = "10" ] && echo "selected" )>10 quadros</option>
-            <option value="15" $( [ "$RTSP_QUEUE" = "15" ] && echo "selected" )>15 quadros (Estável)</option>
-            <option value="20" $( [ "$RTSP_QUEUE" = "20" ] && echo "selected" )>20 quadros</option>
-          </select>
-        </div>
-      </div>
-
-      <div class="form-row">
-        <div>
-          <label for="port">Porta RTSP</label>
-          <input type="number" id="port" name="port" value="${RTSP_PORT:-554}" min="1" max="65535">
-        </div>
-        <div>
-          <label for="path">Caminho da URL (Endpoint)</label>
-          <input type="text" id="path" name="path" value="$(html_escape "${RTSP_PATH:-unicast}")">
-        </div>
+  <div class="grid-2">
+    <!-- COLUNA 1: PERFIL DIURNO -->
+    <div class="card" style="margin-bottom:0;">
+      <div class="card-header">
+        <div class="card-title">☀️ Perfil Diurno (Luz Natural / Luz Acesa)</div>
+        <span class="badge badge-success">Colorido</span>
       </div>
 
       <div class="form-group">
-        <label style="display:flex;align-items:center;gap:0.55rem;cursor:pointer;">
-          <input type="checkbox" name="audio" value="1" $( [ "$RTSP_AUDIO" = "1" ] && echo "checked" )>
-          <span>Habilitar captura de Áudio (G.711 A-law) no stream RTSP</span>
-        </label>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.25rem;">
+          <label for="day_brightness" style="margin-bottom:0;">Brilho Diurno</label>
+          <div style="display:flex;align-items:center;gap:0.4rem;">
+            <span class="badge badge-success" id="val_day_brightness">${DAY_BRIGHTNESS:-64}</span>
+            <span style="font-size:0.75rem;color:var(--text-muted);">(Padrão: 64)</span>
+          </div>
+        </div>
+        <input type="range" id="day_brightness" name="day_brightness" min="0" max="128" value="${DAY_BRIGHTNESS:-64}" oninput="updateBadge('day_brightness', this.value)">
       </div>
 
-      <button type="submit" class="btn">Salvar e Reiniciar RTSP</button>
-    </form>
-  </div>
+      <div class="form-group">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.25rem;">
+          <label for="day_contrast" style="margin-bottom:0;">Contraste Diurno</label>
+          <div style="display:flex;align-items:center;gap:0.4rem;">
+            <span class="badge badge-success" id="val_day_contrast">${DAY_CONTRAST:-32}</span>
+            <span style="font-size:0.75rem;color:var(--text-muted);">(Padrão: 32)</span>
+          </div>
+        </div>
+        <input type="range" id="day_contrast" name="day_contrast" min="0" max="64" value="${DAY_CONTRAST:-32}" oninput="updateBadge('day_contrast', this.value)">
+      </div>
 
-  <div class="card" style="margin-bottom:0;">
-    <div class="card-header">
-      <div class="card-title">Imagem ISP &amp; Visão Noturna</div>
-      <span class="badge badge-muted">Sensor SC2135</span>
+      <div class="form-group">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.25rem;">
+          <label for="day_sharpness" style="margin-bottom:0;">Nitidez Diurna</label>
+          <div style="display:flex;align-items:center;gap:0.4rem;">
+            <span class="badge badge-success" id="val_day_sharpness">${DAY_SHARPNESS:-3}</span>
+            <span style="font-size:0.75rem;color:var(--text-muted);">(Padrão: 3)</span>
+          </div>
+        </div>
+        <input type="range" id="day_sharpness" name="day_sharpness" min="0" max="6" value="${DAY_SHARPNESS:-3}" oninput="updateBadge('day_sharpness', this.value)">
+      </div>
+
+      <div class="form-group">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.25rem;">
+          <label for="day_saturation" style="margin-bottom:0;">Saturação de Cor</label>
+          <div style="display:flex;align-items:center;gap:0.4rem;">
+            <span class="badge badge-success" id="val_day_saturation">${DAY_SATURATION:-64}</span>
+            <span style="font-size:0.75rem;color:var(--text-muted);">(Padrão: 64)</span>
+          </div>
+        </div>
+        <input type="range" id="day_saturation" name="day_saturation" min="0" max="128" value="${DAY_SATURATION:-64}" oninput="updateBadge('day_saturation', this.value)">
+      </div>
+
+      <div class="form-group">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.25rem;">
+          <label for="day_gamma" style="margin-bottom:0;">Curva Gamma Diurna</label>
+          <div style="display:flex;align-items:center;gap:0.4rem;">
+            <span class="badge badge-success" id="val_day_gamma">${DAY_GAMMA:-100}</span>
+            <span style="font-size:0.75rem;color:var(--text-muted);">(Padrão: 100 = 1.0)</span>
+          </div>
+        </div>
+        <input type="range" id="day_gamma" name="day_gamma" min="50" max="200" value="${DAY_GAMMA:-100}" oninput="updateBadge('day_gamma', this.value)">
+      </div>
+
+      <div class="form-group">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.25rem;">
+          <label for="day_offset" style="margin-bottom:0;">Compensação de Exposição (AE Offset)</label>
+          <div style="display:flex;align-items:center;gap:0.4rem;">
+            <span class="badge badge-success" id="val_day_offset">${DAY_OFFSET:-0}</span>
+            <span style="font-size:0.75rem;color:var(--text-muted);">(Padrão: 0)</span>
+          </div>
+        </div>
+        <input type="range" id="day_offset" name="day_offset" min="-30" max="30" value="${DAY_OFFSET:-0}" oninput="updateBadge('day_offset', this.value)">
+      </div>
+
+      <div class="form-group">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.25rem;">
+          <label for="day_nr3d" style="margin-bottom:0;">Redução de Ruído 3D (NR3D Diurno)</label>
+          <div style="display:flex;align-items:center;gap:0.4rem;">
+            <span class="badge badge-success" id="val_day_nr3d">${DAY_NR3D:-32}</span>
+            <span style="font-size:0.75rem;color:var(--text-muted);">(Padrão: 32)</span>
+          </div>
+        </div>
+        <input type="range" id="day_nr3d" name="day_nr3d" min="0" max="128" value="${DAY_NR3D:-32}" oninput="updateBadge('day_nr3d', this.value)">
+      </div>
     </div>
-    <form method="post" action="/cgi-bin/camera">
-      <input type="hidden" name="csrf" value="${CSRF_TOKEN}">
-      <input type="hidden" name="form_action" value="save_isp">
 
-      <div class="form-row">
-        <div>
-          <label for="flip">Rotação / Espelhamento</label>
-          <select id="flip" name="flip">
-            <option value="0x0" $( [ "$ISP_FLIP" = "0x0" ] && echo "selected" )>Normal (0°)</option>
-            <option value="0x1" $( [ "$ISP_FLIP" = "0x1" ] && echo "selected" )>Espelhar Horizontal</option>
-            <option value="0x2" $( [ "$ISP_FLIP" = "0x2" ] && echo "selected" )>Inverter Vertical</option>
-            <option value="0x3" $( [ "$ISP_FLIP" = "0x3" ] && echo "selected" )>Rotacionar 180° (Ponta-cabeça)</option>
-          </select>
-        </div>
-        <div>
-          <label for="ir_mode">Visão Noturna (IR-Cut &amp; LEDs)</label>
-          <select id="ir_mode" name="ir_mode">
-            <option value="auto" $( [ "$IR_MODE" = "auto" ] && echo "selected" )>Automático (Sensor LDR)</option>
-            <option value="day" $( [ "$IR_MODE" = "day" ] && echo "selected" )>Forçar Dia (Colorido, IR Off)</option>
-            <option value="night" $( [ "$IR_MODE" = "night" ] && echo "selected" )>Forçar Noite (P&amp;B, IR On)</option>
-          </select>
-        </div>
-      </div>
-      <div style="font-size:0.78rem;color:var(--text-muted);margin-top:-0.5rem;margin-bottom:0.85rem;">
-        Leitura atual do sensor de luz (LDR): <strong>${LDR_STR}</strong>
+    <!-- COLUNA 2: PERFIL NOTURNO -->
+    <div class="card" style="margin-bottom:0;">
+      <div class="card-header">
+        <div class="card-title">🌙 Perfil Noturno (Infravermelho / Pouca Luz)</div>
+        <span class="badge badge-warn">P&amp;B + IR</span>
       </div>
 
-      <div class="form-row">
-        <div>
-          <label for="brightness">Brilho (${ISP_BRIGHTNESS:-64} / 128)</label>
-          <input type="range" id="brightness" name="brightness" min="0" max="128" value="${ISP_BRIGHTNESS:-64}">
+      <div class="form-group">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.25rem;">
+          <label for="night_brightness" style="margin-bottom:0;">Brilho Noturno (Compensa Sombras)</label>
+          <div style="display:flex;align-items:center;gap:0.4rem;">
+            <span class="badge badge-warn" id="val_night_brightness">${NIGHT_BRIGHTNESS:-80}</span>
+            <span style="font-size:0.75rem;color:var(--text-muted);">(Padrão: 80)</span>
+          </div>
         </div>
-        <div>
-          <label for="contrast">Contraste (${ISP_CONTRAST:-32} / 64)</label>
-          <input type="range" id="contrast" name="contrast" min="0" max="64" value="${ISP_CONTRAST:-32}">
-        </div>
-        <div>
-          <label for="sharpness">Nitidez (${ISP_SHARPNESS:-3} / 6)</label>
-          <input type="range" id="sharpness" name="sharpness" min="0" max="6" value="${ISP_SHARPNESS:-3}">
-        </div>
+        <input type="range" id="night_brightness" name="night_brightness" min="0" max="128" value="${NIGHT_BRIGHTNESS:-80}" oninput="updateBadge('night_brightness', this.value)">
       </div>
 
-      <div class="form-row">
-        <div>
-          <label for="drc">WDR / Alcance Dinâmico (DRC)</label>
-          <select id="drc" name="drc">
-            <option value="0x1" $( [ "$ISP_DRC" = "0x1" ] && echo "selected" )>Ativado</option>
-            <option value="0x0" $( [ "$ISP_DRC" = "0x0" ] && echo "selected" )>Desativado</option>
-          </select>
+      <div class="form-group">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.25rem;">
+          <label for="night_contrast" style="margin-bottom:0;">Contraste Noturno (Realça Objetos)</label>
+          <div style="display:flex;align-items:center;gap:0.4rem;">
+            <span class="badge badge-warn" id="val_night_contrast">${NIGHT_CONTRAST:-34}</span>
+            <span style="font-size:0.75rem;color:var(--text-muted);">(Padrão: 34)</span>
+          </div>
         </div>
-        <div>
-          <label for="nr3d">Redução de Ruído 3D (NR3D)</label>
-          <select id="nr3d" name="nr3d">
-            <option value="0x1" $( [ "$ISP_NR3D" = "0x1" ] && echo "selected" )>Ativado</option>
-            <option value="0x0" $( [ "$ISP_NR3D" = "0x0" ] && echo "selected" )>Desativado</option>
-          </select>
-        </div>
-        <div>
-          <label for="hz">Anti-Cintilação (Rede Elétrica)</label>
-          <select id="hz" name="hz">
-            <option value="0x3c" $( [ "$ISP_HZ" = "0x3c" ] && echo "selected" )>60 Hz (Brasil)</option>
-            <option value="0x32" $( [ "$ISP_HZ" = "0x32" ] && echo "selected" )>50 Hz</option>
-          </select>
-        </div>
+        <input type="range" id="night_contrast" name="night_contrast" min="0" max="64" value="${NIGHT_CONTRAST:-34}" oninput="updateBadge('night_contrast', this.value)">
       </div>
 
-      <div class="form-group" style="background:rgba(15,23,42,0.5);padding:0.85rem;border-radius:8px;border:1px solid var(--border);">
-        <label style="display:flex;align-items:center;gap:0.55rem;cursor:pointer;margin-bottom:0.5rem;">
-          <input type="checkbox" name="osd" value="1" $( [ "$ISP_OSD" = "0x1" ] && echo "checked" )>
-          <span>Exibir Carimbo de Data/Hora (OSD) sobre o Vídeo</span>
-        </label>
-        <label for="osd_txt">Texto OSD</label>
-        <input type="text" id="osd_txt" name="osd_txt" value="$(html_escape "${ISP_OSD_TXT:-XiaoFang}")">
+      <div class="form-group">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.25rem;">
+          <label for="night_sharpness" style="margin-bottom:0;">Nitidez Noturna (Controla Granulação)</label>
+          <div style="display:flex;align-items:center;gap:0.4rem;">
+            <span class="badge badge-warn" id="val_night_sharpness">${NIGHT_SHARPNESS:-2}</span>
+            <span style="font-size:0.75rem;color:var(--text-muted);">(Padrão: 2)</span>
+          </div>
+        </div>
+        <input type="range" id="night_sharpness" name="night_sharpness" min="0" max="6" value="${NIGHT_SHARPNESS:-2}" oninput="updateBadge('night_sharpness', this.value)">
       </div>
 
-      <button type="submit" class="btn">Aplicar Ajustes de Imagem (Tempo Real)</button>
-    </form>
+      <div class="form-group">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.25rem;">
+          <label for="night_gamma" style="margin-bottom:0;">Curva Gamma Noturna (Ilumina Fundo)</label>
+          <div style="display:flex;align-items:center;gap:0.4rem;">
+            <span class="badge badge-warn" id="val_night_gamma">${NIGHT_GAMMA:-128}</span>
+            <span style="font-size:0.75rem;color:var(--text-muted);">(Padrão: 128 = 1.28)</span>
+          </div>
+        </div>
+        <input type="range" id="night_gamma" name="night_gamma" min="100" max="200" value="${NIGHT_GAMMA:-128}" oninput="updateBadge('night_gamma', this.value)">
+      </div>
+
+      <div class="form-group">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.25rem;">
+          <label for="night_offset" style="margin-bottom:0;">Compensação de Exposição Noturna (Offset)</label>
+          <div style="display:flex;align-items:center;gap:0.4rem;">
+            <span class="badge badge-warn" id="val_night_offset">${NIGHT_OFFSET:-25}</span>
+            <span style="font-size:0.75rem;color:var(--text-muted);">(Padrão: 25)</span>
+          </div>
+        </div>
+        <input type="range" id="night_offset" name="night_offset" min="0" max="50" value="${NIGHT_OFFSET:-25}" oninput="updateBadge('night_offset', this.value)">
+      </div>
+
+      <div class="form-group">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.25rem;">
+          <label for="night_nr3d" style="margin-bottom:0;">Redução de Ruído 3D Noturna (NR3D)</label>
+          <div style="display:flex;align-items:center;gap:0.4rem;">
+            <span class="badge badge-warn" id="val_night_nr3d">${NIGHT_NR3D:-96}</span>
+            <span style="font-size:0.75rem;color:var(--text-muted);">(Padrão: 96 / 0x60)</span>
+          </div>
+        </div>
+        <input type="range" id="night_nr3d" name="night_nr3d" min="0" max="255" value="${NIGHT_NR3D:-96}" oninput="updateBadge('night_nr3d', this.value)">
+      </div>
+
+      <div class="form-group">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.25rem;">
+          <label for="night_drc" style="margin-bottom:0;">Compressão de Alcance Dinâmico (WDR / DRC)</label>
+          <div style="display:flex;align-items:center;gap:0.4rem;">
+            <span class="badge badge-warn" id="val_night_drc">${NIGHT_DRC:-16}</span>
+            <span style="font-size:0.75rem;color:var(--text-muted);">(Padrão: 16 / Máximo)</span>
+          </div>
+        </div>
+        <input type="range" id="night_drc" name="night_drc" min="0" max="16" value="${NIGHT_DRC:-16}" oninput="updateBadge('night_drc', this.value)">
+      </div>
+    </div>
   </div>
+
+  <!-- CONFIGURAÇÕES GERAIS DE HARDWARE E LENTE -->
+  <div class="card" style="margin-top:1.25rem;">
+    <div class="card-header">
+      <div class="card-title">⚙️ Modo de Operação, Lente &amp; OSD</div>
+    </div>
+
+    <div class="form-row">
+      <div>
+        <label for="ir_mode">Visão Noturna (IR-Cut &amp; LEDs Infravermelhos)</label>
+        <select id="ir_mode" name="ir_mode">
+          <option value="auto" $( [ "${IR_MODE:-auto}" = "auto" ] && echo "selected" )>Automático (Sensor LDR com Transição Inteligente)</option>
+          <option value="day" $( [ "$IR_MODE" = "day" ] && echo "selected" )>Forçar Dia (Filtro IR fechado, LEDs desligados, Colorido)</option>
+          <option value="night" $( [ "$IR_MODE" = "night" ] && echo "selected" )>Forçar Noite (Filtro IR aberto, LEDs ligados, P&amp;B)</option>
+        </select>
+        <div style="font-size:0.75rem;color:var(--text-muted);margin-top:0.3rem;">(Padrão: Automático)</div>
+      </div>
+
+      <div>
+        <label for="flip">Orientação da Imagem (Rotação / Flip)</label>
+        <select id="flip" name="flip">
+          <option value="0x0" $( [ "${ISP_FLIP:-0x0}" = "0x0" ] && echo "selected" )>Normal (0°)</option>
+          <option value="0x1" $( [ "$ISP_FLIP" = "0x1" ] && echo "selected" )>Espelhar Horizontalmente</option>
+          <option value="0x2" $( [ "$ISP_FLIP" = "0x2" ] && echo "selected" )>Inverter Verticalmente</option>
+          <option value="0x3" $( [ "$ISP_FLIP" = "0x3" ] && echo "selected" )>Rotacionar 180° (Câmera no Teto)</option>
+        </select>
+        <div style="font-size:0.75rem;color:var(--text-muted);margin-top:0.3rem;">(Padrão: Normal 0°)</div>
+      </div>
+
+      <div>
+        <label for="hz">Frequência da Rede Elétrica (Anti-Cintilação)</label>
+        <select id="hz" name="hz">
+          <option value="0x3c" $( [ "${ISP_HZ:-0x3c}" = "0x3c" ] && echo "selected" )>60 Hz (Brasil e Américas)</option>
+          <option value="0x32" $( [ "$ISP_HZ" = "0x32" ] && echo "selected" )>50 Hz (Europa e Ásia)</option>
+        </select>
+        <div style="font-size:0.75rem;color:var(--text-muted);margin-top:0.3rem;">(Padrão: 60 Hz)</div>
+      </div>
+    </div>
+
+    <div class="form-group" style="background:rgba(15,23,42,0.5);padding:0.85rem;border-radius:8px;border:1px solid var(--border);margin-bottom:1rem;">
+      <label style="display:flex;align-items:center;gap:0.55rem;cursor:pointer;margin-bottom:0.5rem;">
+        <input type="checkbox" name="osd" value="1" $( [ "$ISP_OSD" = "0x1" ] && echo "checked" )>
+        <span>Exibir Carimbo de Data/Hora (OSD) sobreposto ao vídeo</span>
+      </label>
+      <div class="form-row" style="margin-bottom:0;">
+        <div>
+          <label for="osd_txt" style="margin-bottom:0.25rem;">Texto Personalizado OSD</label>
+          <input type="text" id="osd_txt" name="osd_txt" value="$(html_escape "${ISP_OSD_TXT:-XiaoFang}")">
+        </div>
+      </div>
+    </div>
+
+    <!-- BOTÕES DE AÇÃO -->
+    <div style="display:flex;gap:0.85rem;align-items:center;flex-wrap:wrap;padding-top:0.5rem;border-top:1px solid var(--border);">
+      <button type="submit" class="btn" style="min-width:200px;">💾 Aplicar Ajustes de Imagem</button>
+      <button type="button" class="btn btn-secondary" onclick="restoreDefaults()">↺ Restaurar Padrões Recomendados</button>
+      <span style="font-size:0.8rem;color:var(--text-muted);">Os ajustes são aplicados instantaneamente aos registradores do sensor sem desconectar transmissões ativas.</span>
+    </div>
+  </div>
+</form>
+
+<!-- CARD CONFIGURAÇÕES RTSP -->
+<div class="card" style="margin-top:1.25rem;">
+  <div class="card-header">
+    <div class="card-title">Configurações de Codificação de Vídeo &amp; Servidor RTSP</div>
+    $( [ "$RTSP_AUTH_ENABLED" = "1" ] && echo "<span class='badge badge-success'>Autenticação Ativa</span>" || echo "<span class='badge badge-warn'>Stream Aberto</span>" )
+  </div>
+
+  <form method="post" action="/cgi-bin/camera">
+    <input type="hidden" name="csrf" value="${CSRF_TOKEN}">
+    <input type="hidden" name="form_action" value="save_rtsp">
+
+    <div class="form-group" style="background:rgba(15,23,42,0.5);padding:0.85rem;border-radius:8px;border:1px solid var(--border);">
+      <label style="display:flex;align-items:center;gap:0.55rem;cursor:pointer;margin-bottom:0.75rem;">
+        <input type="checkbox" name="auth_en" value="1" $( [ "$RTSP_AUTH_ENABLED" = "1" ] && echo "checked" )>
+        <strong>Exigir Usuário e Senha para assistir ao Stream RTSP</strong>
+      </label>
+      <div class="form-row" style="margin-bottom:0;">
+        <div>
+          <label for="rtsp_user">Usuário RTSP</label>
+          <input type="text" id="rtsp_user" name="rtsp_user" value="$(html_escape "${RTSP_USER:-admin}")">
+        </div>
+        <div>
+          <label for="rtsp_pass">Senha RTSP</label>
+          <div style="display:flex;gap:0.35rem;">
+            <input type="password" id="rtsp_pass" name="rtsp_pass" value="$(html_escape "$RTSP_PASS")" placeholder="Senha do stream">
+            <button type="button" class="btn btn-secondary btn-sm" onclick="togglePwd('rtsp_pass')">Ver</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="form-row">
+      <div>
+        <label for="res">Resolução de Vídeo</label>
+        <select id="res" name="res">
+          <option value="1920x1080" $( [ "$CUR_RES" = "1920x1080" ] && echo "selected" )>1920x1080 (Full HD 1080p - Padrão)</option>
+          <option value="1280x720" $( [ "$CUR_RES" = "1280x720" ] && echo "selected" )>1280x720 (HD 720p)</option>
+          <option value="640x480" $( [ "$CUR_RES" = "640x480" ] && echo "selected" )>640x480 (VGA)</option>
+        </select>
+      </div>
+      <div>
+        <label for="bitrate">Taxa de Bits (Bitrate H.264)</label>
+        <select id="bitrate" name="bitrate">
+          <option value="512" $( [ "$RTSP_BITRATE" = "512" ] && echo "selected" )>512 kbps (Econômico)</option>
+          <option value="1024" $( [ "$RTSP_BITRATE" = "1024" ] && echo "selected" )>1024 kbps (Médio)</option>
+          <option value="2048" $( [ "${RTSP_BITRATE:-2048}" = "2048" ] && echo "selected" )>2048 kbps (Padrão Recomendado)</option>
+          <option value="3072" $( [ "$RTSP_BITRATE" = "3072" ] && echo "selected" )>3072 kbps (Alta Qualidade)</option>
+          <option value="4096" $( [ "$RTSP_BITRATE" = "4096" ] && echo "selected" )>4096 kbps (Máximo)</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="form-row">
+      <div>
+        <label for="fps">Quadros por Segundo (FPS)</label>
+        <select id="fps" name="fps">
+          <option value="10" $( [ "$RTSP_FPS" = "10" ] && echo "selected" )>10 FPS</option>
+          <option value="15" $( [ "$RTSP_FPS" = "15" ] && echo "selected" )>15 FPS</option>
+          <option value="20" $( [ "$RTSP_FPS" = "20" ] && echo "selected" )>20 FPS</option>
+          <option value="25" $( [ "${RTSP_FPS:-25}" = "25" ] && echo "selected" )>25 FPS (Padrão SC2135)</option>
+        </select>
+      </div>
+      <div>
+        <label for="queue">Fila de Quadros (-Q)</label>
+        <select id="queue" name="queue">
+          <option value="5" $( [ "$RTSP_QUEUE" = "5" ] && echo "selected" )>5 quadros (Menor Latência)</option>
+          <option value="10" $( [ "$RTSP_QUEUE" = "10" ] && echo "selected" )>10 quadros</option>
+          <option value="15" $( [ "${RTSP_QUEUE:-15}" = "15" ] && echo "selected" )>15 quadros (Padrão Estável)</option>
+          <option value="20" $( [ "$RTSP_QUEUE" = "20" ] && echo "selected" )>20 quadros</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="form-row">
+      <div>
+        <label for="port">Porta RTSP</label>
+        <input type="number" id="port" name="port" value="${RTSP_PORT:-554}" min="1" max="65535">
+      </div>
+      <div>
+        <label for="path">Caminho da URL (Endpoint)</label>
+        <input type="text" id="path" name="path" value="$(html_escape "${RTSP_PATH:-unicast}")">
+      </div>
+    </div>
+
+    <div class="form-group">
+      <label style="display:flex;align-items:center;gap:0.55rem;cursor:pointer;">
+        <input type="checkbox" name="audio" value="1" $( [ "${RTSP_AUDIO:-1}" = "1" ] && echo "checked" )>
+        <span>Habilitar captura de Áudio (G.711 A-law 8kHz) no stream RTSP</span>
+      </label>
+    </div>
+
+    <button type="submit" class="btn">Salvar e Reiniciar Servidor RTSP</button>
+  </form>
 </div>
+
+<script>
+function updateBadge(id, val) {
+  var badge = document.getElementById("val_" + id);
+  if (badge) badge.innerText = val;
+}
+
+function refreshPreview(btn) {
+  var img = document.getElementById("preview-img");
+  if (img) {
+    if (btn) {
+      btn.disabled = true;
+      btn.innerText = "Atualizando...";
+    }
+    img.src = "/cgi-bin/snapshot.cgi?t=" + new Date().getTime();
+    setTimeout(function() {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerText = "🔄 Atualizar Preview";
+      }
+    }, 1200);
+  }
+}
+
+function restoreDefaults() {
+  var defaults = {
+    day_brightness: 64,
+    day_contrast: 32,
+    day_sharpness: 3,
+    day_saturation: 64,
+    day_gamma: 100,
+    day_offset: 0,
+    day_nr3d: 32,
+    night_brightness: 80,
+    night_contrast: 34,
+    night_sharpness: 2,
+    night_gamma: 128,
+    night_offset: 25,
+    night_nr3d: 96,
+    night_drc: 16
+  };
+
+  for (var k in defaults) {
+    var el = document.getElementById(k);
+    if (el) {
+      el.value = defaults[k];
+      updateBadge(k, defaults[k]);
+    }
+  }
+
+  var irEl = document.getElementById("ir_mode");
+  if (irEl) irEl.value = "auto";
+  var flipEl = document.getElementById("flip");
+  if (flipEl) flipEl.value = "0x0";
+  var hzEl = document.getElementById("hz");
+  if (hzEl) hzEl.value = "0x3c";
+
+  var toast = document.getElementById("toast-msg");
+  if (toast) {
+    toast.style.display = "block";
+    toast.className = "alert alert-warn";
+    toast.innerText = "↺ Padrões recomendados restaurados nos campos acima! Clique em '💾 Aplicar Ajustes de Imagem' para gravá-los na câmera.";
+    toast.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    setTimeout(function() { toast.style.display = "none"; }, 8000);
+  }
+}
+</script>
 EOF
 
 render_footer

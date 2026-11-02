@@ -20,31 +20,7 @@ RTSP_AUTH_ENABLED="${RTSP_AUTH_ENABLED:-0}"
 apply_isp()
 {
   [ -n "$ISP_FLIP" ] && [ -w /proc/isp/mirror-flip/mode ] && echo "$ISP_FLIP" > /proc/isp/mirror-flip/mode 2>/dev/null
-  if [ -n "$ISP_BRIGHTNESS" ] && [ -w /proc/isp/filter/brightness ]; then
-    printf "0x%x\n" "$ISP_BRIGHTNESS" > /proc/isp/filter/brightness 2>/dev/null
-  fi
-  if [ -n "$ISP_CONTRAST" ] && [ -w /proc/isp/filter/contrast ]; then
-    printf "0x%x\n" "$ISP_CONTRAST" > /proc/isp/filter/contrast 2>/dev/null
-  fi
-  if [ -n "$ISP_SHARPNESS" ] && [ -w /proc/isp/filter/sharpness ]; then
-    printf "0x%x\n" "$ISP_SHARPNESS" > /proc/isp/filter/sharpness 2>/dev/null
-  fi
-  if [ "$ISP_DRC" = "0x1" ] || [ "$ISP_DRC" = "1" ]; then
-    echo "0x1" > /proc/isp/drc/enable 2>/dev/null
-    echo "0x10" > /proc/isp/drc/intensity 2>/dev/null
-  else
-    echo "0x0" > /proc/isp/drc/enable 2>/dev/null
-  fi
-  if [ "$ISP_NR3D" = "0x1" ] || [ "$ISP_NR3D" = "1" ]; then
-    echo "0x1" > /proc/isp/nr3d/enable 2>/dev/null
-    echo "0x60" > /proc/isp/nr3d/intensity 2>/dev/null
-  else
-    echo "0x0" > /proc/isp/nr3d/enable 2>/dev/null
-    echo "0x0" > /proc/isp/nr3d/intensity 2>/dev/null
-  fi
   [ -n "$ISP_HZ" ] && [ -w /proc/isp/ae/light-freqency-hz ] && echo "$ISP_HZ" > /proc/isp/ae/light-freqency-hz 2>/dev/null
-  [ -w /proc/isp/filter/gamma ] && printf "0x%x\n" "${ISP_GAMMA:-120}" > /proc/isp/filter/gamma 2>/dev/null
-  [ -w /proc/isp/ae/offset ] && echo "${ISP_AE_OFFSET:-15}" > /proc/isp/ae/offset 2>/dev/null
   if [ -n "$ISP_OSD" ] && [ -w /proc/isp/osd/0/enable ]; then
     if [ "$ISP_OSD" = "0x1" ] || [ "$ISP_OSD" = "1" ]; then
       [ -n "$ISP_OSD_TXT" ] && echo "$ISP_OSD_TXT" > /proc/isp/osd/0/txt 2>/dev/null
@@ -53,6 +29,34 @@ apply_isp()
     else
       echo "0x0" > /proc/isp/osd/0/enable 2>/dev/null
     fi
+  fi
+
+  # Aplica o perfil de imagem adequado
+  LDR="$(gpio_aud read 2 2>/dev/null)"
+  if [ "$IR_MODE" = "night" ] || { [ "$IR_MODE" != "day" ] && [ "$LDR" = "0" ]; }; then
+    # Perfil Noturno
+    echo "0x0" > /proc/isp/filter/saturation 2>/dev/null
+    printf "0x%x\n" "${NIGHT_BRIGHTNESS:-80}" > /proc/isp/filter/brightness 2>/dev/null
+    printf "0x%x\n" "${NIGHT_CONTRAST:-34}" > /proc/isp/filter/contrast 2>/dev/null
+    printf "0x%x\n" "${NIGHT_GAMMA:-128}" > /proc/isp/filter/gamma 2>/dev/null
+    printf "0x%x\n" "${NIGHT_SHARPNESS:-2}" > /proc/isp/filter/sharpness 2>/dev/null
+    echo "${NIGHT_OFFSET:-25}" > /proc/isp/ae/offset 2>/dev/null
+    echo "0x1" > /proc/isp/nr3d/enable 2>/dev/null
+    printf "0x%x\n" "${NIGHT_NR3D:-96}" > /proc/isp/nr3d/intensity 2>/dev/null
+    echo "0x1" > /proc/isp/drc/enable 2>/dev/null
+    printf "0x%x\n" "${NIGHT_DRC:-16}" > /proc/isp/drc/intensity 2>/dev/null
+  else
+    # Perfil Diurno
+    printf "0x%x\n" "${DAY_SATURATION:-64}" > /proc/isp/filter/saturation 2>/dev/null
+    printf "0x%x\n" "${DAY_BRIGHTNESS:-64}" > /proc/isp/filter/brightness 2>/dev/null
+    printf "0x%x\n" "${DAY_CONTRAST:-32}" > /proc/isp/filter/contrast 2>/dev/null
+    printf "0x%x\n" "${DAY_GAMMA:-100}" > /proc/isp/filter/gamma 2>/dev/null
+    printf "0x%x\n" "${DAY_SHARPNESS:-3}" > /proc/isp/filter/sharpness 2>/dev/null
+    echo "${DAY_OFFSET:-0}" > /proc/isp/ae/offset 2>/dev/null
+    echo "0x1" > /proc/isp/nr3d/enable 2>/dev/null
+    printf "0x%x\n" "${DAY_NR3D:-32}" > /proc/isp/nr3d/intensity 2>/dev/null
+    echo "0x1" > /proc/isp/drc/enable 2>/dev/null
+    printf "0x%x\n" "${DAY_DRC:-8}" > /proc/isp/drc/intensity 2>/dev/null
   fi
 }
 

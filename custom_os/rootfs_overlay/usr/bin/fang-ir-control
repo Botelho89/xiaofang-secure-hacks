@@ -5,7 +5,7 @@
 CONF_FILE="/etc/camera.conf"
 [ -f "$CONF_FILE" ] && . "$CONF_FILE"
 
-# Inicialização de GPIOs
+# Inicialização de GPIOs do IR-Cut e LEDs Infravermelhos
 gpio_ms1 -n 2 -m 1 -v 1 2>/dev/null
 gpio_aud write 1 1 0 2>/dev/null
 gpio_aud write 0 2 1 2>/dev/null
@@ -14,10 +14,13 @@ gpio_aud write 1 0 0 2>/dev/null
 apply_day_profile()
 {
   [ -f "$CONF_FILE" ] && . "$CONF_FILE"
-  echo "[IR-Control] Aplicando Perfil Diurno (Luz detectada)..."
+  echo "[IR-Control] Aplicando Perfil Diurno (Luz detectada / Modo Dia)..."
+  # Filtro IR mecânico posicionado sobre o sensor (bloqueia infravermelho)
   gpio_ms1 -n 2 -m 1 -v 1 2>/dev/null
+  # LEDs infravermelhos desligados
   gpio_aud write 1 0 0 2>/dev/null
-  echo "0x40" > /proc/isp/filter/saturation 2>/dev/null
+
+  printf "0x%x\n" "${DAY_SATURATION:-64}" > /proc/isp/filter/saturation 2>/dev/null
   printf "0x%x\n" "${DAY_BRIGHTNESS:-64}" > /proc/isp/filter/brightness 2>/dev/null
   printf "0x%x\n" "${DAY_CONTRAST:-32}" > /proc/isp/filter/contrast 2>/dev/null
   printf "0x%x\n" "${DAY_GAMMA:-100}" > /proc/isp/filter/gamma 2>/dev/null
@@ -26,16 +29,20 @@ apply_day_profile()
   echo "0x1" > /proc/isp/nr3d/enable 2>/dev/null
   printf "0x%x\n" "${DAY_NR3D:-32}" > /proc/isp/nr3d/intensity 2>/dev/null
   echo "0x1" > /proc/isp/drc/enable 2>/dev/null
-  echo "0x8" > /proc/isp/drc/intensity 2>/dev/null
+  printf "0x%x\n" "${DAY_DRC:-8}" > /proc/isp/drc/intensity 2>/dev/null
 }
 
 apply_night_profile()
 {
   [ -f "$CONF_FILE" ] && . "$CONF_FILE"
-  echo "[IR-Control] Aplicando Perfil Noturno (Infravermelho ativo)..."
+  echo "[IR-Control] Aplicando Perfil Noturno (Infravermelho ativo / Modo Noite)..."
+  # Saturação zerada (modo P&B para evitar aberração cromática no IR)
   echo "0x0" > /proc/isp/filter/saturation 2>/dev/null
+  # LEDs infravermelhos ligados
   gpio_aud write 1 0 1 2>/dev/null
+  # Filtro IR mecânico removido (permite passagem da luz infravermelha)
   gpio_ms1 -n 2 -m 1 -v 0 2>/dev/null
+
   printf "0x%x\n" "${NIGHT_BRIGHTNESS:-80}" > /proc/isp/filter/brightness 2>/dev/null
   printf "0x%x\n" "${NIGHT_CONTRAST:-34}" > /proc/isp/filter/contrast 2>/dev/null
   printf "0x%x\n" "${NIGHT_GAMMA:-128}" > /proc/isp/filter/gamma 2>/dev/null
@@ -44,29 +51,53 @@ apply_night_profile()
   echo "0x1" > /proc/isp/nr3d/enable 2>/dev/null
   printf "0x%x\n" "${NIGHT_NR3D:-96}" > /proc/isp/nr3d/intensity 2>/dev/null
   echo "0x1" > /proc/isp/drc/enable 2>/dev/null
-  echo "0x10" > /proc/isp/drc/intensity 2>/dev/null
+  printf "0x%x\n" "${NIGHT_DRC:-16}" > /proc/isp/drc/intensity 2>/dev/null
 }
 
-sleep 2
+sleep 1
 
-# Lê estado inicial
-CURRENT_STATE="$(gpio_aud read 2 2>/dev/null)"
-if [ "$CURRENT_STATE" = "1" ]; then
-  apply_day_profile
-  IS_NIGHT=0
-else
-  apply_night_profile
-  IS_NIGHT=1
-fi
-
+# Estado inicial
+CURRENT_STATE=""
 DEBOUNCE_COUNT=0
-TARGET_STATE="$CURRENT_STATE"
+TARGET_STATE=""
 
 while :
 do
-  sleep 2
+  [ -f "$CONF_FILE" ] && . "$CONF_FILE"
+
+  if [ "$IR_MODE" = "day" ]; then
+    if [ "$CURRENT_STATE" != "force_day" ]; then
+      apply_day_profile
+      CURRENT_STATE="force_day"
+    fi
+    sleep 3
+    continue
+  elif [ "$IR_MODE" = "night" ]; then
+    if [ "$CURRENT_STATE" != "force_night" ]; then
+      apply_night_profile
+      CURRENT_STATE="force_night"
+    fi
+    sleep 3
+    continue
+  fi
+
+  # Modo automático (IR_MODE=auto)
   LDR="$(gpio_aud read 2 2>/dev/null)"
-  [ -z "$LDR" ] && continue
+  if [ -z "$LDR" ]; then
+    sleep 2
+    continue
+  fi
+
+  if [ -z "$CURRENT_STATE" ] || [ "$CURRENT_STATE" = "force_day" ] || [ "$CURRENT_STATE" = "force_night" ]; then
+    CURRENT_STATE="$LDR"
+    if [ "$CURRENT_STATE" = "1" ]; then
+      apply_day_profile
+    else
+      apply_night_profile
+    fi
+    sleep 2
+    continue
+  fi
 
   if [ "$LDR" != "$CURRENT_STATE" ]; then
     if [ "$LDR" = "$TARGET_STATE" ]; then
@@ -77,10 +108,8 @@ do
         DEBOUNCE_COUNT=0
         if [ "$CURRENT_STATE" = "1" ]; then
           apply_day_profile
-          IS_NIGHT=0
         else
           apply_night_profile
-          IS_NIGHT=1
         fi
       fi
     else
@@ -90,4 +119,6 @@ do
   else
     DEBOUNCE_COUNT=0
   fi
+
+  sleep 2
 done

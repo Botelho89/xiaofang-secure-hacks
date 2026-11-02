@@ -1,0 +1,57 @@
+# ==============================================================================
+# Configuração do Frigate NVR para a Câmera Xiaomi XiaoFang (XiaoFang Secure OS)
+# Salve este conteúdo no arquivo de configuração do Frigate (geralmente /config/frigate.yml)
+# ==============================================================================
+
+mqtt:
+  # Se o Mosquitto broker estiver rodando como Add-on no próprio HAOS:
+  host: core-mosquitto
+  # Se estiver rodando em outro IP da sua rede:
+  # host: 192.168.0.x
+  # user: seu_usuario_mqtt
+  # password: sua_senha_mqtt
+
+# O Frigate inclui o go2rtc integrado, excelente para retransmitir com baixíssima latência
+go2rtc:
+  streams:
+    xiaofang:
+      # Formato: rtsp://<usuario>:<senha>@<IP_DA_CAMERA>:554/unicast
+      - "rtsp://admin:ismart12@192.168.0.201:554/unicast#backchannel=0#transport=tcp"
+
+cameras:
+  xiaofang:
+    ffmpeg:
+      inputs:
+        # Conecta no stream local do go2rtc (evita múltiplas conexões à câmera)
+        - path: rtsp://127.0.0.1:8554/xiaofang
+          input_args: preset-rtsp-generic
+          roles:
+            - record   # Gravação de clipes/histórico
+            - detect   # Análise de inteligência artificial
+
+    detect:
+      enabled: true
+      width: 1920
+      height: 1080
+      fps: 5           # 5 FPS é o valor ideal: excelente precisão de IA com baixo consumo de CPU
+
+    objects:
+      track:
+        - person       # Foco principal: detecção de pessoas
+        # - dog        # Descomente se desejar detectar animais
+        # - cat
+
+    record:
+      enabled: true
+      retain:
+        days: 3        # Dias para manter gravações completas
+        mode: motion
+      events:
+        retain:
+          default: 14  # Dias para manter clipes de eventos com pessoas detectadas
+          mode: active_objects
+
+    snapshots:
+      enabled: true
+      retain:
+        default: 14    # Salva fotos de alta resolução do momento em que a pessoa foi detectada
