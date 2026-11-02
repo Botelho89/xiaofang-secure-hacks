@@ -129,16 +129,24 @@ void AlsaDeviceSource::deliverFrame()
 
 			struct timeval now;
 			gettimeofday(&now, NULL);
-			if (timercmp(&now, &m_lastPresentationTime, <=)) {
-				// Prevent duplicate timestamps if dequeued within same microsecond
-				now = m_lastPresentationTime;
-				now.tv_usec += 125;
-				if (now.tv_usec >= 1000000) {
-					now.tv_sec += now.tv_usec / 1000000;
-					now.tv_usec %= 1000000;
+
+			if (m_lastPresentationTime.tv_sec == 0) {
+				fPresentationTime = now;
+			} else {
+				fPresentationTime = m_lastPresentationTime;
+				fPresentationTime.tv_usec += fDurationInMicroseconds;
+				if (fPresentationTime.tv_usec >= 1000000) {
+					fPresentationTime.tv_sec += fPresentationTime.tv_usec / 1000000;
+					fPresentationTime.tv_usec %= 1000000;
+				}
+
+				// Only resync if wall clock drifted by more than 300ms (e.g. clock step or severe lag)
+				long long diff_us = ((long long)now.tv_sec - fPresentationTime.tv_sec) * 1000000LL +
+				                    ((long long)now.tv_usec - fPresentationTime.tv_usec);
+				if (diff_us > 300000LL || diff_us < -300000LL) {
+					fPresentationTime = now;
 				}
 			}
-			fPresentationTime = now;
 			m_lastPresentationTime = fPresentationTime;
 
 			m_out.notify(fPresentationTime.tv_sec, frame->m_size);
