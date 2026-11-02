@@ -82,11 +82,14 @@ insmod $MODULES_DIR/snx_aud_core.ko 2>/dev/null
 insmod $MODULES_DIR/snx_aud_sigma.ko 2>/dev/null
 insmod $MODULES_DIR/snx_aud_r2r.ko 2>/dev/null
 
-# Initialize Hardware Microphone Gain and Unmute (+30dB Boost, +28.5dB PGA, Gain=20)
+# Initialize Hardware Microphone Gain and Unmute (+30dB Boost, +24.0dB PGA, Gain=18, DC-Comp ON)
 if [ -x /usr/bin/audio_diag ]; then
     /usr/bin/audio_diag --set-ctl "SIG Capture Boost" 3 \
-                        --set-ctl "SIG Capture PGA" 28 \
-                        --set-ctl "PCM Capture Channel0 Gain" 20 \
+                        --set-ctl "SIG Capture PGA" 25 \
+                        --set-ctl "SIG Capture High Pass Filter-Switch" 0 \
+                        --set-ctl "SIG Capture Noise Filter-Switch" 0 \
+                        --set-ctl "PCM Capture Channel0 DC-Compensation-Switch" 1 \
+                        --set-ctl "PCM Capture Channel0 Gain" 18 \
                         --set-ctl "PCM Capture Channel0 Gain-Switch" 1 \
                         --unmute >/dev/null 2>&1
 fi

@@ -192,50 +192,56 @@ int snx98600_record_audio_start(struct sonix_audio *audio)
 
 			snd_ctl_elem_id_set_interface(id, SND_CTL_ELEM_IFACE_MIXER);
 
-			// 1. SIG Capture Boost (+12 dB instead of clipping +30 dB)
+			// 1. SIG Capture Boost (+30 dB)
 			snd_ctl_elem_id_set_name(id, "SIG Capture Boost");
 			snd_ctl_elem_value_set_id(val, id);
-			snd_ctl_elem_value_set_enumerated(val, 0, 1);
+			snd_ctl_elem_value_set_enumerated(val, 0, 3);
 			snd_ctl_elem_write(ctl, val);
 
-			// 2. SIG Capture PGA (+7.5 dB instead of clipping +28.5 dB)
+			// 2. SIG Capture PGA (+24.0 dB - index 25, optimal acoustic headroom without clipping)
 			snd_ctl_elem_id_set_name(id, "SIG Capture PGA");
 			snd_ctl_elem_value_set_id(val, id);
-			snd_ctl_elem_value_set_enumerated(val, 0, 16);
+			snd_ctl_elem_value_set_enumerated(val, 0, 25);
 			snd_ctl_elem_write(ctl, val);
 
-			// 3. Enable High Pass Filter (removes DC offset and low frequency rumble/pops)
+			// 3. Disable SIG HPF to keep natural voice timbre
 			snd_ctl_elem_id_set_name(id, "SIG Capture High Pass Filter-Switch");
 			snd_ctl_elem_value_set_id(val, id);
-			snd_ctl_elem_value_set_boolean(val, 0, 1);
+			snd_ctl_elem_value_set_boolean(val, 0, 0);
 			snd_ctl_elem_write(ctl, val);
 
-			// 4. Enable Noise Filter
+			// 4. Disable SIG Noise Filter to avoid muting voice harmonics
 			snd_ctl_elem_id_set_name(id, "SIG Capture Noise Filter-Switch");
+			snd_ctl_elem_value_set_id(val, id);
+			snd_ctl_elem_value_set_boolean(val, 0, 0);
+			snd_ctl_elem_write(ctl, val);
+
+			// 5. PCM Capture Channel0 DC-Compensation-Switch (ON to remove DC offset cleanly)
+			snd_ctl_elem_id_set_name(id, "PCM Capture Channel0 DC-Compensation-Switch");
 			snd_ctl_elem_value_set_id(val, id);
 			snd_ctl_elem_value_set_boolean(val, 0, 1);
 			snd_ctl_elem_write(ctl, val);
 
-			// 5. PCM Capture Channel0 Gain (18 out of 20)
+			// 6. PCM Capture Channel0 Gain (18 out of 20)
 			snd_ctl_elem_id_set_name(id, "PCM Capture Channel0 Gain");
 			snd_ctl_elem_value_set_id(val, id);
 			snd_ctl_elem_value_set_integer(val, 0, 18);
 			snd_ctl_elem_write(ctl, val);
 
-			// 6. PCM Capture Channel0 Gain-Switch (ON)
+			// 7. PCM Capture Channel0 Gain-Switch (ON)
 			snd_ctl_elem_id_set_name(id, "PCM Capture Channel0 Gain-Switch");
 			snd_ctl_elem_value_set_id(val, id);
 			snd_ctl_elem_value_set_boolean(val, 0, 1);
 			snd_ctl_elem_write(ctl, val);
 
-			// 7. PCM Capture Channel0 Mute-Switch (OFF)
+			// 8. PCM Capture Channel0 Mute-Switch (OFF)
 			snd_ctl_elem_id_set_name(id, "PCM Capture Channel0 Mute-Switch");
 			snd_ctl_elem_value_set_id(val, id);
 			snd_ctl_elem_value_set_boolean(val, 0, 0);
 			snd_ctl_elem_write(ctl, val);
 
 			snd_ctl_close(ctl);
-			__ERR_MSG("Hardware microphone configured (+12dB Boost, +7.5dB PGA, HPF+NF ON, Gain=18)\n");
+			__ERR_MSG("Hardware microphone configured (+30dB Boost, +24.0dB PGA, Gain=18, DC-Comp ON)\n");
 		}
 	}
 
