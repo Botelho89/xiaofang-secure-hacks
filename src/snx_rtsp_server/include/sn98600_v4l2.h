@@ -42,6 +42,7 @@ int snx98600_video_stop(struct snx_v4l2_video *video);
 int snx98600_video_open(snx_v4l2_video *video, void *cbarg);
 struct snx_v4l2_video * snx98600_video_new(void);
 int snx98600_video_free(struct snx_v4l2_video *video);
+void snx_trigger_snapshot(void);
 
 
 

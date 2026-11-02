@@ -229,30 +229,12 @@ void sighandler(int n)
 { 
 	printf("Signal received (%d)\n", n);
 	quit =1;
-#if 0
-#if AUDIO_STREAM
-	if(audioES)
-		Medium::close(audioES);
-#endif
+}
 
-	if(videoES)
-		Medium::close(videoES);
-
-#if AUDIO_STREAM
-	if (audioCapture) 
-		closeAudioCapure(audioCapture);	
-#endif
-
-	if (videoCapture)
-		closeVideoCapure(videoCapture);
-
-	if (rtspServer)
-	Medium::close(rtspServer);
-
-	if (env)
-		env->reclaim();
-	delete scheduler;
-#endif
+void sigusr1_handler(int n)
+{
+	(void)n;
+	snx_trigger_snapshot();
 }
 
 // -----------------------------------------
@@ -661,6 +643,9 @@ int main(int argc, char** argv)
 
 				// main loop
 				signal(SIGINT,sighandler);
+				signal(SIGTERM,sighandler);
+				signal(SIGUSR1,sigusr1_handler);
+				signal(SIGPIPE,SIG_IGN);
 				env->taskScheduler().doEventLoop(&quit); 
 	
 				fprintf(stderr, "Exiting....  \n");		

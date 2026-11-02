@@ -21,6 +21,7 @@
 #include <sys/mman.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <signal.h>
 
 #include <linux/videodev2.h>
 extern "C" 
@@ -205,6 +206,106 @@ finally:
 }
 
                                                   
+static volatile sig_atomic_t g_snapshot_requested = 0;
+
+void snx_trigger_snapshot(void)
+{
+	g_snapshot_requested = 1;
+}
+
+static void snx_process_snapshot_request(struct snx_m2m *isp_m2m)
+{
+	static unsigned long last_check_ms = 0;
+	struct timeval tv_now;
+	gettimeofday(&tv_now, NULL);
+	unsigned long now_ms = (unsigned long)(tv_now.tv_sec * 1000 + tv_now.tv_usec / 1000);
+
+	int trigger = 0;
+	if (g_snapshot_requested) {
+		trigger = 1;
+		g_snapshot_requested = 0;
+	} else if (now_ms - last_check_ms >= 200) {
+		last_check_ms = now_ms;
+		if (access("/tmp/snapshot_req", F_OK) == 0) {
+			trigger = 1;
+		}
+	}
+
+	if (!trigger) return;
+
+	unlink("/tmp/snapshot_req");
+
+	struct snx_m2m snap_m2m;
+	memcpy(&snap_m2m, isp_m2m, sizeof(struct snx_m2m));
+
+	strncpy(snap_m2m.codec_dev, "/dev/video2", sizeof(snap_m2m.codec_dev) - 1);
+	snap_m2m.codec_dev[sizeof(snap_m2m.codec_dev) - 1] = '\0';
+	snap_m2m.codec_fmt = V4L2_PIX_FMT_MJPEG;
+	snap_m2m.scale = 1;
+	snap_m2m.codec_fps = 5;
+	snap_m2m.qp = 60;
+	snap_m2m.cap_buffers = NULL;
+	snap_m2m.cap_bytesused = 0;
+	snap_m2m.cap_index = 0;
+
+	snap_m2m.codec_fd = snx_open_device(snap_m2m.codec_dev);
+	if (snap_m2m.codec_fd < 0) {
+		fprintf(stderr, "[snapshot] Failed to open %s: %s\n", snap_m2m.codec_dev, strerror(errno));
+		return;
+	}
+
+	int ret = snx_codec_init(&snap_m2m);
+	if (ret != 0) {
+		fprintf(stderr, "[snapshot] snx_codec_init failed: %d\n", ret);
+		close(snap_m2m.codec_fd);
+		return;
+	}
+
+	snx_codec_set_qp(&snap_m2m, V4L2_CID_JPEG_COMPRESSION_QUALITY);
+	ret = snx_codec_start(&snap_m2m);
+	if (ret != 0) {
+		fprintf(stderr, "[snapshot] snx_codec_start failed: %d\n", ret);
+		snx_codec_uninit(&snap_m2m);
+		if (snap_m2m.cap_buffers) {
+			free(snap_m2m.cap_buffers);
+			snap_m2m.cap_buffers = NULL;
+		}
+		close(snap_m2m.codec_fd);
+		return;
+	}
+
+	int saved = 0;
+	for (int i = 0; i < 3; i++) {
+		ret = snx_codec_read(&snap_m2m);
+		if (ret == 0 && snap_m2m.cap_bytesused > 0) {
+			FILE *fp = fopen("/tmp/preview.jpg.tmp", "wb");
+			if (fp) {
+				fwrite(snap_m2m.cap_buffers[snap_m2m.cap_index].start, 1, snap_m2m.cap_bytesused, fp);
+				fclose(fp);
+				rename("/tmp/preview.jpg.tmp", "/tmp/preview.jpg");
+				saved = 1;
+			}
+		}
+		snx_codec_reset(&snap_m2m);
+		if (saved) break;
+	}
+
+	snx_codec_stop(&snap_m2m);
+	snx_codec_uninit(&snap_m2m);
+	if (snap_m2m.cap_buffers) {
+		free(snap_m2m.cap_buffers);
+		snap_m2m.cap_buffers = NULL;
+	}
+	close(snap_m2m.codec_fd);
+
+	if (saved) {
+		fprintf(stderr, "[snapshot] Captured live HW JPEG frame (%dx%d, %d bytes)\n",
+				snap_m2m.width, snap_m2m.height, snap_m2m.cap_bytesused);
+	} else {
+		fprintf(stderr, "[snapshot] Failed to capture JPEG frame\n");
+	}
+}
+
 void * snx98600_video_read(void *arg)
 {
 	struct snx_v4l2_video *video = (snx_v4l2_video *)arg;
@@ -301,9 +402,12 @@ void * snx98600_video_read(void *arg)
 
 		}
 		ret = snx_codec_reset(m2m);     
-//		if(iSignalCount || (video->started == 0)) {
 		if(video->started == 0) {
 			break;
+		}
+
+		if (m2m->m2m) {
+			snx_process_snapshot_request(m2m);
 		}
 	} // while(1)
 
