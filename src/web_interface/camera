@@ -32,6 +32,8 @@ ISP_HZ="${ISP_HZ:-0x3c}"
 ISP_OSD="${ISP_OSD:-0x0}"
 ISP_OSD_TXT="${ISP_OSD_TXT:-XiaoFang}"
 IR_MODE="${IR_MODE:-auto}"
+ISP_GAMMA="${ISP_GAMMA:-120}"
+ISP_AE_OFFSET="${ISP_AE_OFFSET:-15}"
 EOF
   chmod 600 "$CAMERA_CONF"
   if [ "$CAMERA_CONF" != "/etc/camera.conf" ]; then

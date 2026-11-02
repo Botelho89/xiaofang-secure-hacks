@@ -29,9 +29,22 @@ apply_isp()
   if [ -n "$ISP_SHARPNESS" ] && [ -w /proc/isp/filter/sharpness ]; then
     printf "0x%x\n" "$ISP_SHARPNESS" > /proc/isp/filter/sharpness 2>/dev/null
   fi
-  [ -n "$ISP_DRC" ] && [ -w /proc/isp/drc/enable ] && echo "$ISP_DRC" > /proc/isp/drc/enable 2>/dev/null
-  [ -n "$ISP_NR3D" ] && [ -w /proc/isp/nr3d/enable ] && echo "$ISP_NR3D" > /proc/isp/nr3d/enable 2>/dev/null
+  if [ "$ISP_DRC" = "0x1" ] || [ "$ISP_DRC" = "1" ]; then
+    echo "0x1" > /proc/isp/drc/enable 2>/dev/null
+    echo "0x10" > /proc/isp/drc/intensity 2>/dev/null
+  else
+    echo "0x0" > /proc/isp/drc/enable 2>/dev/null
+  fi
+  if [ "$ISP_NR3D" = "0x1" ] || [ "$ISP_NR3D" = "1" ]; then
+    echo "0x1" > /proc/isp/nr3d/enable 2>/dev/null
+    echo "0x60" > /proc/isp/nr3d/intensity 2>/dev/null
+  else
+    echo "0x0" > /proc/isp/nr3d/enable 2>/dev/null
+    echo "0x0" > /proc/isp/nr3d/intensity 2>/dev/null
+  fi
   [ -n "$ISP_HZ" ] && [ -w /proc/isp/ae/light-freqency-hz ] && echo "$ISP_HZ" > /proc/isp/ae/light-freqency-hz 2>/dev/null
+  [ -w /proc/isp/filter/gamma ] && printf "0x%x\n" "${ISP_GAMMA:-120}" > /proc/isp/filter/gamma 2>/dev/null
+  [ -w /proc/isp/ae/offset ] && echo "${ISP_AE_OFFSET:-15}" > /proc/isp/ae/offset 2>/dev/null
   if [ -n "$ISP_OSD" ] && [ -w /proc/isp/osd/0/enable ]; then
     if [ "$ISP_OSD" = "0x1" ] || [ "$ISP_OSD" = "1" ]; then
       [ -n "$ISP_OSD_TXT" ] && echo "$ISP_OSD_TXT" > /proc/isp/osd/0/txt 2>/dev/null
