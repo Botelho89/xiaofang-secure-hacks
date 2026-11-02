@@ -37,6 +37,10 @@ struct sonix_audio {
 	int started;
 
 	AlsaDeviceSource * devicesource;
+
+	/*! Raw 16-bit linear PCM buffer for DSP filtering prior to G.711 compression */
+	short *raw_pcm_buf;
+	int raw_pcm_buf_frames;
 };
 
 #define OATD_BUF_NUM 25
