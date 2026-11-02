@@ -1,37 +1,93 @@
 #!/bin/sh
+# ==============================================================================
+# fang-ir-control - Daemon Inteligente de Visão Noturna e Troca de Perfis ISP
+# ==============================================================================
+CONF_FILE="/etc/camera.conf"
+[ -f "$CONF_FILE" ] && . "$CONF_FILE"
 
-echo "IR script started"
-# ir_init
-gpio_ms1 -n 2 -m 1 -v 1
-gpio_aud write 1 1 0
-gpio_aud write 0 2 1
-gpio_aud write 1 0 0
+# Inicialização de GPIOs
+gpio_ms1 -n 2 -m 1 -v 1 2>/dev/null
+gpio_aud write 1 1 0 2>/dev/null
+gpio_aud write 0 2 1 2>/dev/null
+gpio_aud write 1 0 0 2>/dev/null
 
-sleep 3
+apply_day_profile()
+{
+  [ -f "$CONF_FILE" ] && . "$CONF_FILE"
+  echo "[IR-Control] Aplicando Perfil Diurno (Luz detectada)..."
+  gpio_ms1 -n 2 -m 1 -v 1 2>/dev/null
+  gpio_aud write 1 0 0 2>/dev/null
+  echo "0x40" > /proc/isp/filter/saturation 2>/dev/null
+  printf "0x%x\n" "${DAY_BRIGHTNESS:-64}" > /proc/isp/filter/brightness 2>/dev/null
+  printf "0x%x\n" "${DAY_CONTRAST:-32}" > /proc/isp/filter/contrast 2>/dev/null
+  printf "0x%x\n" "${DAY_GAMMA:-100}" > /proc/isp/filter/gamma 2>/dev/null
+  printf "0x%x\n" "${DAY_SHARPNESS:-3}" > /proc/isp/filter/sharpness 2>/dev/null
+  echo "${DAY_OFFSET:-0}" > /proc/isp/ae/offset 2>/dev/null
+  echo "0x1" > /proc/isp/nr3d/enable 2>/dev/null
+  printf "0x%x\n" "${DAY_NR3D:-32}" > /proc/isp/nr3d/intensity 2>/dev/null
+  echo "0x1" > /proc/isp/drc/enable 2>/dev/null
+  echo "0x8" > /proc/isp/drc/intensity 2>/dev/null
+}
 
-# ir loop
-IR_ON=0
+apply_night_profile()
+{
+  [ -f "$CONF_FILE" ] && . "$CONF_FILE"
+  echo "[IR-Control] Aplicando Perfil Noturno (Infravermelho ativo)..."
+  echo "0x0" > /proc/isp/filter/saturation 2>/dev/null
+  gpio_aud write 1 0 1 2>/dev/null
+  gpio_ms1 -n 2 -m 1 -v 0 2>/dev/null
+  printf "0x%x\n" "${NIGHT_BRIGHTNESS:-72}" > /proc/isp/filter/brightness 2>/dev/null
+  printf "0x%x\n" "${NIGHT_CONTRAST:-34}" > /proc/isp/filter/contrast 2>/dev/null
+  printf "0x%x\n" "${NIGHT_GAMMA:-120}" > /proc/isp/filter/gamma 2>/dev/null
+  printf "0x%x\n" "${NIGHT_SHARPNESS:-2}" > /proc/isp/filter/sharpness 2>/dev/null
+  echo "${NIGHT_OFFSET:-15}" > /proc/isp/ae/offset 2>/dev/null
+  echo "0x1" > /proc/isp/nr3d/enable 2>/dev/null
+  printf "0x%x\n" "${NIGHT_NR3D:-96}" > /proc/isp/nr3d/intensity 2>/dev/null
+  echo "0x1" > /proc/isp/drc/enable 2>/dev/null
+  echo "0x10" > /proc/isp/drc/intensity 2>/dev/null
+}
+
+sleep 2
+
+# Lê estado inicial
+CURRENT_STATE="$(gpio_aud read 2 2>/dev/null)"
+if [ "$CURRENT_STATE" = "1" ]; then
+  apply_day_profile
+  IS_NIGHT=0
+else
+  apply_night_profile
+  IS_NIGHT=1
+fi
+
+DEBOUNCE_COUNT=0
+TARGET_STATE="$CURRENT_STATE"
 
 while :
 do
-        DAY="$(gpio_aud read 2)"
-        if [ $DAY -eq 1 ]
-        then
-                if [ $IR_ON -eq 1 ]
-                then
-                        gpio_ms1 -n 2 -m 1 -v 1
-                        gpio_aud write 1 0 0
-                        echo 0x40 > /proc/isp/filter/saturation
-                        IR_ON=0
-                fi
+  sleep 2
+  LDR="$(gpio_aud read 2 2>/dev/null)"
+  [ -z "$LDR" ] && continue
+
+  if [ "$LDR" != "$CURRENT_STATE" ]; then
+    if [ "$LDR" = "$TARGET_STATE" ]; then
+      DEBOUNCE_COUNT=$((DEBOUNCE_COUNT + 1))
+      # Exige 2 leituras consecutivas consistentes (4 segundos) para trocar de modo
+      if [ $DEBOUNCE_COUNT -ge 2 ]; then
+        CURRENT_STATE="$LDR"
+        DEBOUNCE_COUNT=0
+        if [ "$CURRENT_STATE" = "1" ]; then
+          apply_day_profile
+          IS_NIGHT=0
         else
-                if [ $IR_ON -eq 0 ]
-                then
-                       echo 0x0 > /proc/isp/filter/saturation
-                        gpio_aud write 1 0 1
-                        gpio_ms1 -n 2 -m 1 -v 0
-                        IR_ON=1
-                fi
+          apply_night_profile
+          IS_NIGHT=1
         fi
-        sleep 3
+      fi
+    else
+      TARGET_STATE="$LDR"
+      DEBOUNCE_COUNT=1
+    fi
+  else
+    DEBOUNCE_COUNT=0
+  fi
 done

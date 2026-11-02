@@ -1,6 +1,6 @@
 #!/bin/sh
 # ==============================================================================
-# 21-ir-control - Gerenciador do Filtro Mecânico IR-Cut e LEDs Infravermelhos
+# 21-ir-control - Gerenciador do Filtro Mecânico IR-Cut e Perfis Diurno/Noturno
 # ==============================================================================
 PIDFILE="/var/run/ir-control.pid"
 CONF_FILE="/etc/camera.conf"
@@ -20,30 +20,48 @@ set_day()
   init_gpio
   gpio_ms1 -n 2 -m 1 -v 1 2>/dev/null
   gpio_aud write 1 0 0 2>/dev/null
-  echo 0x40 > /proc/isp/filter/saturation 2>/dev/null
+  echo "0x40" > /proc/isp/filter/saturation 2>/dev/null
+  printf "0x%x\n" "${DAY_BRIGHTNESS:-64}" > /proc/isp/filter/brightness 2>/dev/null
+  printf "0x%x\n" "${DAY_CONTRAST:-32}" > /proc/isp/filter/contrast 2>/dev/null
+  printf "0x%x\n" "${DAY_GAMMA:-100}" > /proc/isp/filter/gamma 2>/dev/null
+  printf "0x%x\n" "${DAY_SHARPNESS:-3}" > /proc/isp/filter/sharpness 2>/dev/null
+  echo "${DAY_OFFSET:-0}" > /proc/isp/ae/offset 2>/dev/null
+  echo "0x1" > /proc/isp/nr3d/enable 2>/dev/null
+  printf "0x%x\n" "${DAY_NR3D:-32}" > /proc/isp/nr3d/intensity 2>/dev/null
+  echo "0x1" > /proc/isp/drc/enable 2>/dev/null
+  echo "0x8" > /proc/isp/drc/intensity 2>/dev/null
 }
 
 set_night()
 {
   stop >/dev/null 2>&1
   init_gpio
-  echo 0x0 > /proc/isp/filter/saturation 2>/dev/null
+  echo "0x0" > /proc/isp/filter/saturation 2>/dev/null
   gpio_aud write 1 0 1 2>/dev/null
   gpio_ms1 -n 2 -m 1 -v 0 2>/dev/null
+  printf "0x%x\n" "${NIGHT_BRIGHTNESS:-72}" > /proc/isp/filter/brightness 2>/dev/null
+  printf "0x%x\n" "${NIGHT_CONTRAST:-34}" > /proc/isp/filter/contrast 2>/dev/null
+  printf "0x%x\n" "${NIGHT_GAMMA:-120}" > /proc/isp/filter/gamma 2>/dev/null
+  printf "0x%x\n" "${NIGHT_SHARPNESS:-2}" > /proc/isp/filter/sharpness 2>/dev/null
+  echo "${NIGHT_OFFSET:-15}" > /proc/isp/ae/offset 2>/dev/null
+  echo "0x1" > /proc/isp/nr3d/enable 2>/dev/null
+  printf "0x%x\n" "${NIGHT_NR3D:-96}" > /proc/isp/nr3d/intensity 2>/dev/null
+  echo "0x1" > /proc/isp/drc/enable 2>/dev/null
+  echo "0x10" > /proc/isp/drc/intensity 2>/dev/null
 }
 
 status()
 {
   pid="$(pidof fang-ir-control 2>/dev/null | awk '{print $1}')"
   if [ -n "$pid" ]; then
-    echo "PID: $pid (Auto LDR)"
+    echo "PID: $pid (Auto LDR Inteligente)"
     return 0
   fi
   if [ "$IR_MODE" = "day" ]; then
-    echo "Manual: Dia (Filtro ON, LEDs OFF)"
+    echo "Manual: Dia (Filtro ON, LEDs OFF, Perfil Diurno)"
     return 0
   elif [ "$IR_MODE" = "night" ]; then
-    echo "Manual: Noite (Filtro OFF, LEDs ON)"
+    echo "Manual: Noite (Filtro OFF, LEDs ON, Perfil Noturno)"
     return 0
   fi
   return 1
@@ -57,7 +75,7 @@ start()
     set_night
   else
     stop >/dev/null 2>&1
-    echo "Iniciando controle automático de IR via sensor LDR..."
+    echo "Iniciando controle automatico de IR com perfis dinamicos..."
     if [ -x /usr/bin/fang-ir-control ]; then
       /usr/bin/fang-ir-control </dev/null >/dev/null 2>&1 &
       echo "$!" > "$PIDFILE"
@@ -103,4 +121,3 @@ case $1 in
     fi
     ;;
 esac
-
