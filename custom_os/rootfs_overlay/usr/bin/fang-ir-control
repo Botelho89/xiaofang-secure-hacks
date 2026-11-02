@@ -36,11 +36,11 @@ apply_night_profile()
   echo "0x0" > /proc/isp/filter/saturation 2>/dev/null
   gpio_aud write 1 0 1 2>/dev/null
   gpio_ms1 -n 2 -m 1 -v 0 2>/dev/null
-  printf "0x%x\n" "${NIGHT_BRIGHTNESS:-72}" > /proc/isp/filter/brightness 2>/dev/null
+  printf "0x%x\n" "${NIGHT_BRIGHTNESS:-80}" > /proc/isp/filter/brightness 2>/dev/null
   printf "0x%x\n" "${NIGHT_CONTRAST:-34}" > /proc/isp/filter/contrast 2>/dev/null
-  printf "0x%x\n" "${NIGHT_GAMMA:-120}" > /proc/isp/filter/gamma 2>/dev/null
+  printf "0x%x\n" "${NIGHT_GAMMA:-128}" > /proc/isp/filter/gamma 2>/dev/null
   printf "0x%x\n" "${NIGHT_SHARPNESS:-2}" > /proc/isp/filter/sharpness 2>/dev/null
-  echo "${NIGHT_OFFSET:-15}" > /proc/isp/ae/offset 2>/dev/null
+  echo "${NIGHT_OFFSET:-25}" > /proc/isp/ae/offset 2>/dev/null
   echo "0x1" > /proc/isp/nr3d/enable 2>/dev/null
   printf "0x%x\n" "${NIGHT_NR3D:-96}" > /proc/isp/nr3d/intensity 2>/dev/null
   echo "0x1" > /proc/isp/drc/enable 2>/dev/null
