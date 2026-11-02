@@ -611,15 +611,21 @@ function refreshPreview(btn) {
   if (img) {
     if (btn) {
       btn.disabled = true;
-      btn.innerText = "Atualizando...";
+      btn.innerText = "Capturando...";
     }
-    img.src = "/cgi-bin/snapshot.cgi?t=" + new Date().getTime();
-    setTimeout(function() {
+    img.onload = function() {
       if (btn) {
         btn.disabled = false;
         btn.innerText = "🔄 Atualizar Preview";
       }
-    }, 1200);
+    };
+    img.onerror = function() {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerText = "🔄 Tentar Novamente";
+      }
+    };
+    img.src = "/cgi-bin/snapshot.cgi?t=" + new Date().getTime();
   }
 }
 

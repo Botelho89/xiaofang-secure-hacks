@@ -1,8 +1,40 @@
 #!/bin/sh
 # ==============================================================================
-# snapshot.cgi - Endpoint HTTP de Captura/Entrega de Snapshot da Câmera XiaoFang
+# snapshot.cgi - Captura e Entrega Sob Demanda de Snapshot Real da Câmera
+# Utiliza o codificador JPEG de hardware da Sonix (/usr/bin/snx_snapshot)
 # ==============================================================================
 PREVIEW_FILE="/tmp/preview.jpg"
+LOCK_FILE="/tmp/snapshot.lock"
+NOW=$(date +%s)
+
+# Rate limiting de 2 segundos para proteger o hardware de spam de cliques
+SHOULD_CAPTURE=1
+if [ -f "$PREVIEW_FILE" ]; then
+  FILE_TIME=$(stat -c %Y "$PREVIEW_FILE" 2>/dev/null || echo 0)
+  AGE=$((NOW - FILE_TIME))
+  if [ "$AGE" -lt 2 ]; then
+    SHOULD_CAPTURE=0
+  fi
+fi
+
+if [ "$SHOULD_CAPTURE" = "1" ] && [ -x "/usr/bin/snx_snapshot" ]; then
+  # Evita execuções concorrentes com lock atômico
+  if mkdir "$LOCK_FILE" 2>/dev/null; then
+    # Pausa brevemente o RTSP server para liberar o ISP da Sonix
+    killall snx_rtsp_server_auth 2>/dev/null
+    usleep 250000
+
+    # Captura 1 frame direto pelo hardware JPEG encoder (1280x720 HD)
+    LD_LIBRARY_PATH=/usr/lib /usr/bin/snx_snapshot "$PREVIEW_FILE" 1280 720 >/dev/null 2>&1
+
+    # Relança o RTSP server em segundo plano imediatamente
+    if [ -x "/etc/scripts/20-rtsp-server" ]; then
+      /etc/scripts/20-rtsp-server start >/dev/null 2>&1 &
+    fi
+
+    rmdir "$LOCK_FILE" 2>/dev/null
+  fi
+fi
 
 if [ -f "$PREVIEW_FILE" ]; then
   echo "Content-Type: image/jpeg"
@@ -12,22 +44,8 @@ if [ -f "$PREVIEW_FILE" ]; then
   echo ""
   cat "$PREVIEW_FILE"
 else
-  # Se ainda não houver snapshot salvo em /tmp, entrega um SVG leve e explicativo
-  echo "Content-Type: image/svg+xml"
-  echo "Cache-Control: no-cache, no-store, must-revalidate"
+  echo "Content-Type: text/plain"
+  echo "Status: 503 Service Unavailable"
   echo ""
-  cat << 'EOF'
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" width="100%" height="100%">
-  <rect width="640" height="360" fill="#0b1329"/>
-  <rect x="20" y="20" width="600" height="320" rx="14" fill="#1e293b" stroke="#334155" stroke-width="2"/>
-  <circle cx="320" cy="140" r="48" fill="#0284c7" opacity="0.15"/>
-  <circle cx="320" cy="140" r="32" fill="none" stroke="#38bdf8" stroke-width="3"/>
-  <circle cx="320" cy="140" r="14" fill="#38bdf8"/>
-  <path d="M260 115 L285 95 L355 95 L380 115 Z" fill="#334155"/>
-  <rect x="250" y="110" width="140" height="85" rx="12" fill="none" stroke="#38bdf8" stroke-width="2.5"/>
-  <text x="320" y="230" fill="#f8fafc" font-family="system-ui, -apple-system, sans-serif" font-size="16" font-weight="700" text-anchor="middle">Stream RTSP Full HD 1080p Ativo</text>
-  <text x="320" y="258" fill="#38bdf8" font-family="monospace" font-size="13" text-anchor="middle">rtsp://admin:ismart12@192.168.0.201/unicast</text>
-  <text x="320" y="288" fill="#94a3b8" font-family="system-ui, -apple-system, sans-serif" font-size="12" text-anchor="middle">Abra no VLC, Home Assistant ou Frigate para monitoramento em tempo real.</text>
-</svg>
-EOF
+  echo "Falha ao gerar preview da camera."
 fi
