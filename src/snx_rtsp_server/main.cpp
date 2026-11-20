@@ -452,8 +452,14 @@ int main(int argc, char** argv)
 	scheduler = BasicTaskScheduler::createNew();
 	env = BasicUsageEnvironment::createNew(*scheduler);	
 	
-	// create RTSP server (0 reclamationTestSeconds to avoid premature session timeouts on embedded Linux)
-	rtspServer = RTSPServer::createNew(*env, rtspPort, authDB, 0);
+	// create RTSP server with LIVE555's default 65 s session reclamation.
+	// In this LIVE555 version, closing the TCP connection does NOT delete the
+	// RTSPClientSession: only TEARDOWN or the liveness timeout does. With 0 the
+	// timeout is disabled, so every client that drops without TEARDOWN (crash,
+	// Wi-Fi loss, NVR restart) leaks a StreamReplicator replica that keeps
+	// encoding forever. Compliant clients stay alive via RTCP RR or RTSP
+	// keep-alives (OPTIONS / GET_PARAMETER) well within 65 s.
+	rtspServer = RTSPServer::createNew(*env, rtspPort, authDB, 65);
 	if (rtspServer == NULL) 
 	{
 		//LOG(ERROR) << "Failed to create RTSP server: " << env->getResultMsg();
