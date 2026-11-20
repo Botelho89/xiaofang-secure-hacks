@@ -137,8 +137,7 @@ xiaofang-secure-hacks/
 │   │   ├── build.sh / Makefile           # Isolated out-of-source compilation in build/
 │   │   └── include/                      # Cleaned Sonix SN98600 hardware headers
 │   ├── snx_snapshot/                     # Standalone on-demand snapshot capture utility
-│   ├── audio_diag/                       # ALSA audio diagnostic and mixer tuning utility
-│   └── web_interface/                    # CGI scripts and HTML5 management interface
+│   └── audio_diag/                       # ALSA audio diagnostic and mixer tuning utility
 │
 ├── tests/                                # Unit test suite for critical DSP and protocol modules
 │   ├── test_alaw.cpp                     # ITU-T G.711 A-law encoding validation
@@ -160,7 +159,6 @@ xiaofang-secure-hacks/
 │   ├── GETTING_STARTED_FROM_SCRATCH.md
 │   ├── IMAGE_QUALITY_AND_NIGHT_VISION_STUDY.md
 │   └── MICROSD_INSTALLATION_GUIDE.md
-├── sdcard/                               # Lightweight triggers for manual MicroSD FAT32 deployment
 └── README.md                             # Primary repository overview and developer guide
 ```
 

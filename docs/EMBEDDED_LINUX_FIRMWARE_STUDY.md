@@ -268,8 +268,7 @@ xiaofang-secure-hacks/
 │   ├── Makefile                 # Source subsystem build orchestrator
 │   ├── snx_rtsp_server/         # Live555-based RTSP streaming server with Digest Auth
 │   ├── snx_snapshot/            # Standalone on-demand snapshot capture utility
-│   ├── audio_diag/              # ALSA audio diagnostic and mixer tuning utility
-│   └── web_interface/           # Web management console CGI scripts and assets
+│   └── audio_diag/              # ALSA audio diagnostic and mixer tuning utility
 │
 ├── tests/                       # Unit test suite for critical DSP and protocol modules
 │   ├── test_alaw.cpp            # ITU-T G.711 A-law encoding validation
@@ -281,9 +280,6 @@ xiaofang-secure-hacks/
 │   ├── buildroot_configs/       # Board defconfig for ARM926EJ-S
 │   ├── rootfs_overlay/          # POSIX rootfs tree (bin, sbin, etc, usr, www)
 │   └── scripts/                 # Automation and cross-compilation helpers
-│
-├── sdcard/                      # Lightweight triggers for manual MicroSD FAT32 deployment
-│   └── partition1_fat32/        # snx_autorun.sh and ENABLE_CUSTOM_BOOT
 │
 ├── prepare_sdcard.sh            # Automated card partitioner and provisioner
 ├── Makefile                     # Master build orchestration Makefile

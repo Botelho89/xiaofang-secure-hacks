@@ -15,3 +15,7 @@ build/
 src/*/build/
 tests/build/
 __pycache__/
+
+# OS metadata (macOS Finder, AppleDouble resource forks)
+.DS_Store
+._*
