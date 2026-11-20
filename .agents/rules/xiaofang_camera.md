@@ -22,7 +22,7 @@ This project contains the reverse engineering, embedded firmware customizations,
 
 ## 2. Hardware Architecture & Operating System Environment
 * **SoC**: Sonix SN98660 / SN98600 (ARM926EJ-S CPU, ARMv5TEJ architecture, Little-Endian, no hardware FPU / softfp ABI).
-* **Video Sensor**: SmartSens SC2135 (1080p up to 30 fps via `/dev/video1` and `/dev/video2`).
+* **Video Sensor**: SmartSens SC2135 (1080p up to 25 fps via `/dev/video1` and `/dev/video2`).
 * **RAM**: 64 MB integrated DDR SDRAM.
 * **Internal Storage**: 16 MB SPI NOR Flash (`/dev/mtd0` through `/dev/mtd5`).
 * **Secondary Storage (MicroSD Card)**:

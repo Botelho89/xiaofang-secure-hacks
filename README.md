@@ -14,7 +14,7 @@ Comprehensive embedded systems engineering, reverse engineering, security harden
 4. [Hardware Specifications](#4-hardware-specifications)
 5. [Memory Map & Brick-Proof Safety Design](#5-memory-map--brick-proof-safety-design)
 6. [Hardware Subsystems & Signal Calibration](#6-hardware-subsystems--signal-calibration)
-   - [Video Pipeline (Hardware-Accelerated H.264 1080p30)](#61-video-pipeline-hardware-accelerated-h264-1080p30)
+   - [Video Pipeline (Hardware-Accelerated H.264 1080p25)](#61-video-pipeline-hardware-accelerated-h264-1080p25)
    - [Audio Subsystem (Sigma-Delta ADC & DSP Acoustic Filter)](#62-audio-subsystem-sigma-delta-adc--dsp-acoustic-filter)
    - [Night Vision Subsystem (IR-Cut Solenoid & LDR Sensor)](#63-night-vision-subsystem-ir-cut-solenoid--ldr-sensor)
 7. [Security Hardening vs. Legacy Hacks](#7-security-hardening-vs-legacy-hacks)
@@ -71,7 +71,7 @@ flowchart TD
 ### 1.2 The Decoupled Architecture: 100% Local & Autonomous
 
 * **Absolute Data Sovereignty (Zero Cloud / Zero Telemetria):** No packets leave the local subnet. All vendor cloud binaries are disabled at boot.
-* **Open Standard RTSP:** RFC 2326 compliant RTSP streaming server delivering 1080p30 H.264 video and 8 kHz G.711 A-law audio on standard port `554`.
+* **Open Standard RTSP:** RFC 2326 compliant RTSP streaming server delivering 1080p25 H.264 video and 8 kHz G.711 A-law audio on standard port `554`.
 * **Security Hardening:** Digest authentication for RTSP streaming (`-A user:pass`), web management interface with SHA3-512 salted hashes, CSRF validation, and brute-force protection.
 * **Low Resource Footprint:** Idle CPU usage drops to ~5–10% with > 25 MB free RAM, keeping the SoC cool for continuous 24/7 recording.
 * **Complete Hardware Control:** Real-time ISP tuning (LDR-triggered night vision, image rotation, 3D noise reduction, dynamic range compression, and calibrated microphone gain).
@@ -143,6 +143,8 @@ xiaofang-secure-hacks/
 │   ├── test_alaw.cpp                     # ITU-T G.711 A-law encoding validation
 │   ├── test_dsp_filter.cpp               # 4th-order Butterworth acoustic filter validation
 │   ├── test_h264_sps.cpp                 # H.264 SPS parsing and SDP parameterization check
+│   ├── hil_test_suite.py                 # Hardware-in-the-loop qualification suite (make hil_test)
+│   ├── rtsp_probe.py                     # Dependency-free RTSP client used when ffmpeg is absent
 │   └── Makefile                          # Unit test build and execution target
 │
 ├── stock_firmware/                       # Untouched vendor factory artifacts
@@ -206,9 +208,9 @@ The 16 MB SPI NOR flash layout:
 
 ## 6. Hardware Subsystems & Signal Calibration
 
-### 6.1 Video Pipeline (Hardware-Accelerated H.264 1080p30)
+### 6.1 Video Pipeline (Hardware-Accelerated H.264 1080p25)
 * Video streaming utilizes Sonix hardware modules: `snx_isp.ko` (Image Signal Processor) and `snx_vc.ko` (Video Codec).
-* Frames from the SC2135 sensor are encoded directly by hardware into H.264 (AVC High Profile) at 1920x1080 @ 25–30 FPS with rate-controlled bitrates between 1500 and 2048 kbps.
+* Frames from the SC2135 sensor are encoded directly by hardware into H.264 (AVC High Profile) at 1920x1080 @ 25 FPS (GOP 25, one I-frame per second) with rate-controlled bitrates between 1500 and 2048 kbps.
 * Encoded NAL units are ingested from `/dev/video1` without CPU software encoding overhead.
 
 ### 6.2 Audio Subsystem (Sigma-Delta ADC & DSP Acoustic Filter)

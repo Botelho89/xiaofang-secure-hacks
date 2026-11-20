@@ -194,9 +194,9 @@ On an ARM926EJ-S @ 402 MHz core with ~42 MB usable RAM:
 2. **Wi-Fi Bandwidth & Rate Control:**
    * The Realtek 8188eu (802.11n 2.4 GHz) experiences packet retransmissions and interrupt spikes when bandwidth exceeds 4 Mbps.
    * **Calibrated Video Profile:**
-     * Resolution: 1920x1080 @ 25–30 FPS.
+     * Resolution: 1920x1080 @ 25 FPS (SC2135 sensor ceiling at 1080p; ISP and encoder both capped).
      * Bitrate: **1500 to 2048 kbps** (CBR / capped VBR).
-     * GOP (Group of Pictures): **30 to 60** (1 I-frame every 1–2 seconds).
+     * GOP (Group of Pictures): **25** (equal to the frame rate: 1 I-frame per second).
 3. **Low-Overhead Audio & Codec Front-End (Sigma-Delta ADC):**
    * Standard **ITU-T G.711 A-law (PCM 8 kHz, 64 kbps)** requires < 0.2% CPU time on ARM9 (avoiding software AAC transcode overhead).
    * **Analog Microphone Stage Calibration:**
@@ -273,7 +273,9 @@ xiaofang-secure-hacks/
 ├── tests/                       # Unit test suite for critical DSP and protocol modules
 │   ├── test_alaw.cpp            # ITU-T G.711 A-law encoding validation
 │   ├── test_dsp_filter.cpp      # 4th-order Butterworth acoustic filter validation
-│   └── test_h264_sps.cpp        # H.264 SPS parsing and SDP parameterization check
+│   ├── test_h264_sps.cpp        # H.264 SPS parsing and SDP parameterization check
+│   ├── hil_test_suite.py        # Hardware-in-the-loop qualification suite (runs against the camera)
+│   └── rtsp_probe.py            # Dependency-free RTSP client (fallback when ffmpeg is absent)
 │
 ├── custom_os/                   # XiaoFang Secure OS standalone distribution
 │   ├── boot/                    # Bootloader trigger scripts (pivot_boot.sh, snx_autorun.sh)
