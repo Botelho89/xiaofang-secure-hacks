@@ -14,3 +14,4 @@ custom_os/output/
 build/
 src/*/build/
 tests/build/
+__pycache__/

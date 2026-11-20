@@ -26,7 +26,16 @@ import urllib.parse
 import http.cookiejar
 import re
 import json
+import shutil
+import tempfile
+import atexit
 from concurrent.futures import ThreadPoolExecutor
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import rtsp_probe  # dependency-free RTSP client (fallback when ffmpeg is absent)
+
+HAVE_FFPROBE = shutil.which("ffprobe") is not None
+HAVE_FFMPEG = shutil.which("ffmpeg") is not None
 
 CAM_IP = "192.168.0.201"
 CAM_USER = "root"
@@ -54,17 +63,59 @@ def record_test(name, tier, passed, details="", duration_ms=0):
     badge = "\033[92m[PASS]\033[0m" if passed else "\033[91m[FAIL]\033[0m"
     print(f"  {badge} {name:<48} ({res['duration_ms']}ms) - {details}")
 
+_ASKPASS = None
+
+def _askpass_helper():
+    """Without sshpass, feed the password through OpenSSH's SSH_ASKPASS."""
+    global _ASKPASS
+    if _ASKPASS is None:
+        d = tempfile.mkdtemp(prefix="hil-askpass-")
+        _ASKPASS = os.path.join(d, "askpass.sh")
+        with open(_ASKPASS, "w") as f:
+            f.write("#!/bin/sh\nprintf '%s\\n' \"$HIL_SSH_PASS\"\n")
+        os.chmod(_ASKPASS, 0o700)
+        atexit.register(shutil.rmtree, d, True)
+    return _ASKPASS
+
 def run_ssh(cmd, timeout=10):
-    ssh_cmd = [
-        "sshpass", "-p", CAM_PASS,
+    ssh_opts = [
         "ssh", "-o", "StrictHostKeyChecking=no",
         "-o", "UserKnownHostsFile=/dev/null",
+        "-o", "LogLevel=ERROR",
+        # The camera's dropbear only offers ssh-rsa host keys
+        "-o", "HostKeyAlgorithms=+ssh-rsa",
+        "-o", "PubkeyAcceptedAlgorithms=+ssh-rsa",
         "-o", f"ConnectTimeout={timeout}",
         f"{CAM_USER}@{CAM_IP}",
         cmd
     ]
-    p = subprocess.run(ssh_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout)
+    env = None
+    if shutil.which("sshpass"):
+        ssh_cmd = ["sshpass", "-p", CAM_PASS] + ssh_opts
+    else:
+        env = dict(os.environ, SSH_ASKPASS=_askpass_helper(), SSH_ASKPASS_REQUIRE="force",
+                   DISPLAY=os.environ.get("DISPLAY", ":0"), HIL_SSH_PASS=CAM_PASS)
+        ssh_cmd = ["setsid", "-w"] + ssh_opts
+    try:
+        p = subprocess.run(ssh_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           stdin=subprocess.DEVNULL, text=True, timeout=timeout + 5, env=env)
+    except subprocess.TimeoutExpired:
+        return 124, "", "ssh timeout"
     return p.returncode, p.stdout.strip(), p.stderr.strip()
+
+def run_host_binary(path):
+    """Run a host test binary from a tmp copy. ELF files on some project
+    mounts (NTFS via ntfs3) fail at execve with SIGSEGV when run in place."""
+    with tempfile.TemporaryDirectory(prefix="hil-bin-") as d:
+        exe = os.path.join(d, os.path.basename(path))
+        shutil.copy2(path, exe)
+        os.chmod(exe, 0o755)
+        return subprocess.run([exe], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+
+def _failure_detail(p):
+    lines = [l for l in (p.stdout + p.stderr).splitlines() if "FAIL" in l or "rror" in l]
+    return f"exit {p.returncode}: " + (lines[0].strip() if lines else "no output")
 
 # ==============================================================================
 # TIER 1: Unit & Algorithmic Verification
@@ -76,15 +127,15 @@ def test_tier1_unit_tests():
 
     # 1.1 G.711 A-law Unit Test
     t0 = time.time()
-    p = subprocess.run(["tests/build/test_alaw"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    p = run_host_binary("tests/build/test_alaw")
     dt = (time.time() - t0) * 1000
     passed = (p.returncode == 0) and ("All 65536 inputs match ITU-T reference 100%" in p.stdout)
     record_test("ITU-T G.711 A-law Quantization (65536 inputs)", "Tier 1", passed,
-                "Exhaustive 16-bit PCM verification; 0 chord errors", dt)
+                "Exhaustive 16-bit PCM verification; 0 chord errors" if passed else _failure_detail(p), dt)
 
     # 1.2 DSP 4th-Order Butterworth Acoustic Filter
     t0 = time.time()
-    p = subprocess.run(["tests/build/test_dsp_filter"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    p = run_host_binary("tests/build/test_dsp_filter")
     dt = (time.time() - t0) * 1000
     m_hum = re.search(r"60 Hz hum attenuation:\s*(-?[\d.]+)\s*dB", p.stdout)
     m_voice = re.search(r"1000 Hz vocal preservation:\s*(-?[\d.]+)\s*dB", p.stdout)
@@ -96,11 +147,11 @@ def test_tier1_unit_tests():
 
     # 1.3 H.264 SPS & SDP Parser
     t0 = time.time()
-    p = subprocess.run(["tests/build/test_h264_sps"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    p = run_host_binary("tests/build/test_h264_sps")
     dt = (time.time() - t0) * 1000
     passed = (p.returncode == 0) and ("All H.264 SPS tests passed successfully!" in p.stdout)
     record_test("H.264 SPS Parsing & SDP Parameterization", "Tier 1", passed,
-                "Profile-level-id and SPS bitstream parsing verified", dt)
+                "Profile-level-id and SPS bitstream parsing verified" if passed else _failure_detail(p), dt)
 
 # ==============================================================================
 # TIER 2: Static Verification & Cross-Toolchain Compliance
@@ -190,6 +241,10 @@ def test_tier4_rtsp_pipeline():
     print(" [TIER 4] RTSP Protocol, Authentication & A/V Media Telemetry")
     print("="*70)
 
+    if not HAVE_FFPROBE:
+        print("  [i] ffprobe not found: using the built-in RTSP client (tests/rtsp_probe.py)")
+        return test_tier4_rtsp_native()
+
     # 4.1 Authentication Rejection (Unauthorized access test)
     t0 = time.time()
     unauth_url = f"rtsp://{CAM_IP}:{RTSP_PORT}/{RTSP_PATH}"
@@ -270,6 +325,47 @@ def test_tier4_rtsp_pipeline():
         record_test("RTSP Live Stream Capture & Frame Telemetry", "Tier 4", False,
                     f"Capture failed or file too small: {p.stderr[:100]}", dt)
 
+def test_tier4_rtsp_native():
+    """Tier 4 without ffmpeg: same checks through tests/rtsp_probe.py."""
+    t0 = time.time()
+    try:
+        status = rtsp_probe.unauthenticated_status(CAM_IP, RTSP_PORT, RTSP_PATH)
+        passed = " 401 " in status
+    except Exception as e:
+        status, passed = str(e), False
+    record_test("RTSP 401 Unauthorized Challenge", "Tier 4", passed,
+                f"Unauthenticated DESCRIBE -> {status}", (time.time() - t0) * 1000)
+
+    t0 = time.time()
+    try:
+        r = rtsp_probe.probe(seconds=5, host=CAM_IP, port=RTSP_PORT, path=RTSP_PATH,
+                             user=RTSP_USER, password=RTSP_PASS)
+    except Exception as e:
+        record_test("RTSP Authenticated Session (Digest)", "Tier 4", False, str(e), 0)
+        return
+    dt = (time.time() - t0) * 1000
+    sdp, v, a = r["sdp"], r.get("video"), r.get("audio")
+    record_test("RTSP Authenticated Session (Digest)", "Tier 4", bool(v),
+                "DESCRIBE/SETUP/PLAY/TEARDOWN over one Digest-authenticated socket", dt)
+
+    has_video = (any(m.startswith("96 H264/90000") for m in sdp["rtpmap"])
+                 and sdp.get("width") == 1920 and sdp.get("height") == 1080)
+    record_test("RTSP Video Stream (1080p H.264 High Profile)", "Tier 4", has_video,
+                f"SDP H.264, SPS profile {sdp.get('profile')} {sdp.get('width')}x{sdp.get('height')}", dt)
+    has_audio = "8 PCMA/8000/1" in sdp["rtpmap"] and bool(a)
+    record_test("RTSP Audio Stream (G.711 A-law PCMA 8kHz)", "Tier 4", has_audio,
+                "a=rtpmap:8 PCMA/8000/1 declared and packets received", dt)
+
+    if v and a:
+        fps_ok = 22 <= v["fps"] <= 27
+        audio_ok = abs(a["rtp_span"] - r["elapsed"]) < 0.5 and 9 <= a["packets"] / r["elapsed"] <= 11
+        passed = fps_ok and audio_ok and v["lost"] == 0 and a["lost"] == 0
+        detail = (f"video {v['fps']:.1f} fps {v['kbps']:.0f} kbps, audio {a['packets']} pkts "
+                  f"(RTP span {a['rtp_span']:.2f}s/{r['elapsed']:.1f}s), lost v/a {v['lost']}/{a['lost']}")
+    else:
+        passed, detail = False, "missing video or audio packets"
+    record_test("RTSP Live Stream Capture & Frame Telemetry", "Tier 4", passed, detail, dt)
+
 # ==============================================================================
 # TIER 5: Web Management & Snapshot CGI Integrity / Fuzzing / Authentication
 # ==============================================================================
@@ -314,6 +410,7 @@ def test_tier5_web_and_snapshot():
         ("/cgi-bin/status", "Status & System Telemetry API", "Dashboard"),
         ("/cgi-bin/camera", "Camera ISP & RTSP Configuration API", "Camera & RTSP"),
         ("/cgi-bin/network", "Network & Wi-Fi Management API", "Network"),
+        ("/cgi-bin/system", "System Identity, Maintenance & Logs", "Identity &amp; Time"),
         ("/cgi-bin/security", "Security & Service Toggles API", "Security")
     ]
 
@@ -460,6 +557,15 @@ def test_tier7_stress_and_soak():
 
     # Launch 3 concurrent ffmpeg clients consuming the RTSP feed for 10 seconds
     def run_stream_client(client_id):
+        if not HAVE_FFMPEG:
+            t_start = time.time()
+            try:
+                r = rtsp_probe.probe(seconds=10, host=CAM_IP, port=RTSP_PORT, path=RTSP_PATH,
+                                     user=RTSP_USER, password=RTSP_PASS)
+                ok = bool(r.get("video")) and r["video"]["fps"] > 15
+            except Exception:
+                ok = False
+            return client_id, ok, time.time() - t_start
         cmd = [
             "ffmpeg", "-v", "error", "-rtsp_transport", "tcp",
             "-i", RTSP_URL,
@@ -552,6 +658,47 @@ def test_tier7_stress_and_soak():
 
     record_test("Post-Stress Service Stability & CPU Normalization", "Tier 7", rtsp_alive,
                 f"LoadAvg settled to {post_load_val}, RTSP daemon healthy (PID {post_rtsp_ps.split()[0]})", 0)
+
+    test_tier7_abandoned_session_reclamation()
+
+def _rtsp_server_state():
+    """(open fd count, encoder active?) of the RTSP daemon. The encoder is
+    active while per-second 'out tv_sec' stats keep landing in /tmp/rtsp.log."""
+    cmd = ("P=$(pidof snx_rtsp_server_auth || pidof snx_rtsp_server); "
+           "a=$(grep '^out tv_sec' /tmp/rtsp.log | tail -n 1); sleep 4; "
+           "b=$(grep '^out tv_sec' /tmp/rtsp.log | tail -n 1); "
+           "echo \"$(ls /proc/$P/fd | wc -l) $([ \"$a\" = \"$b\" ] && echo idle || echo active)\"")
+    _, out, _ = run_ssh(cmd, timeout=20)
+    parts = out.split()
+    if len(parts) != 2 or not parts[0].isdigit():
+        return None, None
+    return int(parts[0]), parts[1] == "active"
+
+def test_tier7_abandoned_session_reclamation():
+    """A client that vanishes without TEARDOWN must be reclaimed by LIVE555's
+    liveness timeout (65 s). With reclamation disabled, each such client
+    leaks a StreamReplicator replica that keeps the encoder busy forever."""
+    t0 = time.time()
+    base_fds, base_active = _rtsp_server_state()
+    if base_fds is None or base_active:
+        record_test("Abandoned RTSP Session Reclamation (65 s)", "Tier 7", False,
+                    f"precondition failed: server state fds={base_fds} active={base_active}", 0)
+        return
+    try:
+        rtsp_probe.probe(seconds=2, teardown=False, host=CAM_IP, port=RTSP_PORT,
+                         path=RTSP_PATH, user=RTSP_USER, password=RTSP_PASS)
+    except Exception as e:
+        record_test("Abandoned RTSP Session Reclamation (65 s)", "Tier 7", False, str(e), 0)
+        return
+    held_fds, held_active = _rtsp_server_state()
+    print("  [*] Session dropped without TEARDOWN; waiting 75 s for liveness reclamation...")
+    time.sleep(75)
+    end_fds, end_active = _rtsp_server_state()
+    passed = held_active and (end_active is False) and end_fds == base_fds
+    record_test("Abandoned RTSP Session Reclamation (65 s)", "Tier 7", passed,
+                f"fds {base_fds} -> {held_fds} (abandoned) -> {end_fds}; encoder "
+                f"{'active' if held_active else 'idle'} -> {'active' if end_active else 'idle'}",
+                (time.time() - t0) * 1000)
 
 # ==============================================================================
 # MAIN TEST RUNNER

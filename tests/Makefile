@@ -19,10 +19,13 @@ run: all
 	@echo "=========================================================="
 	@echo " Running Project Unit Test Suite"
 	@echo "=========================================================="
-	@for t in $(TEST_BINARIES); do \
+	@# Binaries run from a tmp copy: ELF files on some project mounts
+	@# (NTFS via ntfs3) fail at execve when run in place.
+	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	for t in $(TEST_BINARIES); do \
 		echo ""; \
 		echo ">>> Running $$t..."; \
-		./$$t || exit 1; \
+		cp $$t "$$tmp/" && "$$tmp/$$(basename $$t)" || exit 1; \
 	done
 	@echo ""
 	@echo "=========================================================="
