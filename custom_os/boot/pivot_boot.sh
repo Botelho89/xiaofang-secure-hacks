@@ -18,6 +18,11 @@ if [ ! -d "$NEW_ROOT/bin" ] || [ ! -f "$NEW_ROOT/etc/init.d/rcS" ]; then
     exit 1
 fi
 
+# NOTE: never bind-mount over stock applets such as /sbin/syslogd. On the
+# stock rootfs they are symlinks to /bin/busybox, and mount follows symlinks,
+# so the bind would replace busybox itself and break every later command
+# (including chroot). Duplicate stock loggers are handled inside rcS (1.2).
+
 # 2. Bind mount essential pseudo-filesystems
 echo "[+] Binding /proc, /sys, /dev, and /dev/pts into target rootfs..." >> "$LOG_FILE"
 mkdir -p "$NEW_ROOT/proc" "$NEW_ROOT/sys" "$NEW_ROOT/dev" "$NEW_ROOT/tmp" "$NEW_ROOT/rom" "$NEW_ROOT/usr/share/udhcpc"

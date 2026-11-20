@@ -28,7 +28,35 @@ mount -t devpts devpts /dev/pts 2>/dev/null
 # Tame kernel console noise (keep warnings/errors only)
 echo "3 4 1 7" > /proc/sys/kernel/printk 2>/dev/null
 /sbin/syslogd -C64 -m 0 2>/dev/null
-/sbin/klogd 2>/dev/null
+
+# 1.2 Reclaim /dev/log from the stock firmware loggers
+# PID 1 is the stock init, outside this chroot. Once its sysinit finishes it
+# reads the stock inittab (on SPI flash, never this one) and respawns
+# "syslogd -n -m 0" and "klogd -n". /dev is bind-mounted into the chroot, so
+# the stock syslogd replaces our /dev/log socket and logread goes stale.
+# Killing the stock syslogd only makes init respawn it, so instead:
+#   - wait for it to appear, then restart ours so it binds /dev/log last
+#     (the stock one stays alive but receives nothing);
+#   - kill klogd: init respawns "klogd -n", which connects to our socket.
+(
+    i=0
+    while [ "$i" -lt 20 ] && ! ps -w 2>/dev/null | grep -q "[s]yslogd -n"; do
+        sleep 1
+        i=$((i + 1))
+    done
+    if ps -w 2>/dev/null | grep -q "[s]yslogd -n"; then
+        for p in $(ps -w 2>/dev/null | awk '/[s]yslogd -C64/ {print $1}'); do
+            kill "$p" 2>/dev/null
+        done
+        sleep 1
+        /sbin/syslogd -C64 -m 0 2>/dev/null
+    fi
+    killall klogd 2>/dev/null
+    sleep 2
+    # Firmware without a respawn entry for klogd: run our own
+    pidof klogd >/dev/null 2>&1 || /sbin/klogd 2>/dev/null
+    logger -t rcS "Ring-buffer syslogd owns /dev/log, klogd attached" 2>/dev/null
+) &
 
 # 2. Ensure all BusyBox symlinks (top, head, which, etc.) are installed
 busybox --install -s /bin 2>/dev/null || true
