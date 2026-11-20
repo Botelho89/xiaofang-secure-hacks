@@ -193,10 +193,12 @@ END {
     [ -z "$s_ssid" ] && continue
     esc_s="$(html_escape "$s_ssid")"
     echo "<tr>"
-    echo "<td><strong>$esc_s</strong><br><span style='font-size:0.72rem;color:var(--text-muted);font-family:monospace;'>$s_bssid</span></td>"
-    echo "<td><span class='badge badge-success'>${s_qual}%</span></td>"
-    echo "<td><span class='badge badge-muted'>$s_enc</span></td>"
-    echo "<td style='text-align:right;'><button type='button' class='btn btn-secondary btn-sm' onclick=\"document.getElementById('ssid').value='$esc_s';\">Select</button></td>"
+    # SSIDs come from the air: pass them through a data attribute, never
+    # inline JavaScript, so a crafted network name cannot run code here.
+    echo "<td class='td-name'><strong>$esc_s</strong><br><span style='font-size:0.72rem;color:var(--text-muted);font-family:monospace;'>$(html_escape "$s_bssid")</span></td>"
+    echo "<td data-label='Signal'><span class='badge badge-success'>$(html_escape "$s_qual")%</span></td>"
+    echo "<td data-label='Security'><span class='badge badge-muted'>$(html_escape "$s_enc")</span></td>"
+    echo "<td class='td-actions' style='text-align:right;'><button type='button' class='btn btn-secondary btn-sm' data-ssid=\"$esc_s\" onclick=\"document.getElementById('ssid').value=this.dataset.ssid;\">Select</button></td>"
     echo "</tr>"
   done
   echo "</tbody></table></div>"
@@ -220,15 +222,15 @@ cat << EOF
   <div class="grid-2" style="margin-bottom:0;">
     <div>
       <label>Network Interfaces (<code>ifconfig / iwconfig</code>)</label>
-      <pre class="codebox">$(ifconfig; echo ""; iwconfig 2>/dev/null)</pre>
+      <pre class="codebox">$(html_escape "$(ifconfig; echo ""; iwconfig 2>/dev/null)")</pre>
     </div>
     <div>
       <label>Routing Table &amp; DNS (<code>route -n / resolv.conf</code>)</label>
       <pre class="codebox">--- Routing Table ---
-$(route -n 2>/dev/null)
+$(html_escape "$(route -n 2>/dev/null)")
 
 --- DNS (/etc/resolv.conf) ---
-$(cat /etc/resolv.conf 2>/dev/null)</pre>
+$(html_escape "$(cat /etc/resolv.conf 2>/dev/null)")</pre>
     </div>
   </div>
 </div>

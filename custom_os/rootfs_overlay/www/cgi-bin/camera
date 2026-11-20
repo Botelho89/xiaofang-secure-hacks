@@ -221,8 +221,10 @@ CAM_IP="$(ifconfig wlan0 2>/dev/null | grep 'inet addr:' | cut -d: -f2 | awk '{p
 [ "$RTSP_PORT" = "554" ] && PORT_STR="" || PORT_STR=":$RTSP_PORT"
 if [ "$RTSP_AUTH_ENABLED" = "1" ] && [ -n "$RTSP_PASS" ]; then
   FULL_RTSP="rtsp://${RTSP_USER}:${RTSP_PASS}@${CAM_IP}${PORT_STR}/${RTSP_PATH}"
+  SHOW_RTSP="rtsp://${RTSP_USER}:******@${CAM_IP}${PORT_STR}/${RTSP_PATH}"
 else
   FULL_RTSP="rtsp://${CAM_IP}${PORT_STR}/${RTSP_PATH}"
+  SHOW_RTSP="$FULL_RTSP"
 fi
 
 TIMESTAMP="$(date +%s)"
@@ -255,10 +257,10 @@ cat << EOF
   <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.75rem;">
     <div>
       <div style="font-size:0.78rem;color:var(--text-muted);margin-bottom:0.25rem;">RTSP Stream URL (H.264 @ ${RTSP_FPS:-25} FPS):</div>
-      <span class="code-inline">$(html_escape "$FULL_RTSP")</span>
+      <span class="code-inline">$(html_escape "$SHOW_RTSP")</span>
     </div>
     <div style="display:flex;gap:0.4rem;">
-      <button type="button" class="btn btn-sm" onclick="copyText('$(html_escape "$FULL_RTSP")', this)">Copy RTSP URL</button>
+      <button type="button" class="btn btn-sm" data-copy="$(html_escape "$FULL_RTSP")" onclick="copyText(this.dataset.copy, this)">Copy RTSP URL</button>
       <form method="post" action="/cgi-bin/camera" style="margin:0;">
         <input type="hidden" name="csrf" value="${CSRF_TOKEN}">
         <input type="hidden" name="form_action" value="restart_rtsp">
