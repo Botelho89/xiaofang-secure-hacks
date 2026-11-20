@@ -119,6 +119,8 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         [ -n "$val" ] && DAY_OFFSET="$val"
         val="$(printf '%s' "$F_day_nr3d" | sed 's/[^0-9]//g')"
         [ -n "$val" ] && DAY_NR3D="$val"
+        val="$(printf '%s' "$F_day_drc" | sed 's/[^0-9]//g')"
+        [ -n "$val" ] && DAY_DRC="$val"
 
         # Perfil Noturno
         val="$(printf '%s' "$F_night_brightness" | sed 's/[^0-9]//g')"
@@ -358,6 +360,17 @@ cat << EOF
           </div>
         </div>
         <input type="range" id="day_nr3d" name="day_nr3d" min="0" max="128" value="${DAY_NR3D:-32}" oninput="updateBadge('day_nr3d', this.value)">
+      </div>
+
+      <div class="form-group">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.25rem;">
+          <label for="day_drc" style="margin-bottom:0;">Dynamic Range Compression (Day WDR / DRC)</label>
+          <div style="display:flex;align-items:center;gap:0.4rem;">
+            <span class="badge badge-success" id="val_day_drc">${DAY_DRC:-8}</span>
+            <span style="font-size:0.75rem;color:var(--text-muted);">(Default: 8)</span>
+          </div>
+        </div>
+        <input type="range" id="day_drc" name="day_drc" min="0" max="16" value="${DAY_DRC:-8}" oninput="updateBadge('day_drc', this.value)">
       </div>
     </div>
 
@@ -640,6 +653,7 @@ function restoreDefaults() {
     day_gamma: 100,
     day_offset: 0,
     day_nr3d: 32,
+    day_drc: 8,
     night_brightness: 80,
     night_contrast: 34,
     night_sharpness: 2,
