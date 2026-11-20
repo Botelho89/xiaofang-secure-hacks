@@ -28,7 +28,8 @@ CROSS_COMPILE="arm-linux-"
 CXX="${CROSS_COMPILE}g++"
 CC="${CROSS_COMPILE}gcc"
 STRIP="${CROSS_COMPILE}strip"
-PATCHELF="$SCRIPT_DIR/tools/patchelf"
+# patchelf: honor $PATCHELF, then a system install, then the vendored copy
+PATCHELF="${PATCHELF:-$(command -v patchelf 2>/dev/null || echo "$SCRIPT_DIR/tools/patchelf")}"
 
 # Ensure 32-bit time_t ABI compatibility with Linux 2.6.35 kernel and uClibc 0.9.33
 SYSROOT_TYPESIZES="$TOOLCHAIN/../arm-buildroot-linux-uclibcgnueabi/sysroot/usr/include/bits/typesizes.h"
@@ -153,9 +154,29 @@ $CXX -o "$OUTPUT_BIN" \
 echo ""
 echo "[*] [4/4] Applying patchelf and stripping symbols ..."
 
-if [ -x "$PATCHELF" ]; then
-    # Strip synthetic ld-uClibc.so.1 dependency introduced by newer uClibc-ng wrappers
-    "$PATCHELF" --remove-needed ld-uClibc.so.1 "$OUTPUT_BIN" 2>/dev/null || true
+# Strip synthetic ld-uClibc.so.1 dependency introduced by newer uClibc-ng wrappers.
+# The camera only ships ld-uClibc.so.0, so a binary that still lists .so.1
+# fails to start ("can't load library 'ld-uClibc.so.1'"). Fail the build
+# loudly instead of reporting SUCCESS with an unusable binary.
+if readelf -d "$OUTPUT_BIN" | grep -q "ld-uClibc.so.1"; then
+    if ! "$PATCHELF" --remove-needed ld-uClibc.so.1 "$OUTPUT_BIN" 2>/dev/null; then
+        # ELF binaries cannot be executed straight from some mounts (e.g. an
+        # NTFS partition via ntfs3: execve fails and the process gets SIGSEGV).
+        # Retry from a temporary copy on a native filesystem.
+        PATCHELF_TMP="$(mktemp -d)"
+        cp "$PATCHELF" "$PATCHELF_TMP/patchelf" && chmod 755 "$PATCHELF_TMP/patchelf"
+        if ! "$PATCHELF_TMP/patchelf" --remove-needed ld-uClibc.so.1 "$OUTPUT_BIN"; then
+            rm -rf "$PATCHELF_TMP"
+            echo "[-] Error: patchelf failed ($PATCHELF)."
+            echo "    Set PATCHELF=/path/to/a/working/patchelf (e.g. from 'pip install patchelf')."
+            exit 1
+        fi
+        rm -rf "$PATCHELF_TMP"
+    fi
+    if readelf -d "$OUTPUT_BIN" | grep -q "ld-uClibc.so.1"; then
+        echo "[-] Error: ld-uClibc.so.1 is still listed as NEEDED after patchelf."
+        exit 1
+    fi
 fi
 
 cp -f "$OUTPUT_BIN" "$OUTPUT_BIN.unstripped"
