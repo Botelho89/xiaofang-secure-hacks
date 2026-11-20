@@ -2,7 +2,7 @@
 # Source Subsystem Makefile - XiaoFang Secure Hacks (src/)
 # ==============================================================================
 
-TOOLCHAIN_PATH ?= /home/william/.toolchains/armv5-eabi--uclibc--stable-2024.05-1/bin
+TOOLCHAIN_PATH ?= $(HOME)/.toolchains/armv5-eabi--uclibc--stable-2024.05-1/bin
 CROSS_COMPILE  ?= arm-linux-
 
 OVERLAY_BIN_DIR = ../custom_os/rootfs_overlay/usr/bin

@@ -35,7 +35,7 @@ This project contains the reverse engineering, embedded firmware customizations,
 ## 3. Toolchain & Compilation Rules
 * **Cross-Compilation Toolchain**:
   * GCC Buildroot ARMv5 uClibc: `armv5-eabi--uclibc--stable-2024.05-1`
-  * Default path: `/tmp/toolchain_arm/armv5-eabi--uclibc--stable-2024.05-1/bin` or `~/.toolchains/armv5-eabi--uclibc--stable-2024.05-1/bin`.
+  * Default path: `~/.toolchains/armv5-eabi--uclibc--stable-2024.05-1/bin` (override with `TOOLCHAIN_PATH`).
   * Toolchain binary prefix: `arm-linux-` (e.g., `arm-linux-g++`, `arm-linux-gcc`, `arm-linux-strip`).
 * **Mandatory Compilation Flags**:
   * `-std=gnu++98 -D_GLIBCXX_USE_CXX11_ABI=0`

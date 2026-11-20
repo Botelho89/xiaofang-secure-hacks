@@ -14,7 +14,7 @@ BUILD_LIVE="$BUILD_DIR/live"
 OUTPUT_BIN="$BUILD_DIR/snx_rtsp_server"
 
 # Toolchain paths
-DEFAULT_TOOLCHAIN="/tmp/toolchain_arm/armv5-eabi--uclibc--stable-2024.05-1/bin"
+DEFAULT_TOOLCHAIN="$HOME/.toolchains/armv5-eabi--uclibc--stable-2024.05-1/bin"
 TOOLCHAIN="${TOOLCHAIN_PATH:-$DEFAULT_TOOLCHAIN}"
 
 if [ ! -f "$TOOLCHAIN/arm-linux-g++" ]; then
