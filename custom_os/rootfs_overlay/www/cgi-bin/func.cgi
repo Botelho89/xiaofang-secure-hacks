@@ -1,6 +1,13 @@
 #!/bin/sh
 export PATH="/bin:/sbin:/usr/bin:/usr/sbin:/media/mmcblk0p2/data/bin:/media/mmcblk0p2/data/sbin:/media/mmcblk0p2/data/usr/bin:/media/mmcblk0p2/data/usr/sbin"
 
+# httpd inherits TZ from rcS at boot, so a timezone saved later would only
+# show up after a reboot. Read /etc/TZ on every request instead.
+if [ -s /etc/TZ ]; then
+  TZ="$(cat /etc/TZ 2>/dev/null)"
+  export TZ
+fi
+
 # Auto-detect script and config paths with fallback support
 if [ -d "/etc/scripts" ]; then
   SCRIPT_DIR="/etc/scripts"
@@ -147,13 +154,48 @@ verify_csrf()
   return 0
 }
 
+# Camera IPv4 on wlan0 (busybox httpd does not export SERVER_ADDR)
+cam_ip()
+{
+  local ip="$(ifconfig wlan0 2>/dev/null | grep 'inet addr:' | cut -d: -f2 | awk '{print $1}')"
+  [ -z "$ip" ] && ip="$SERVER_ADDR"
+  printf '%s' "$ip"
+}
+
+# "1d 9h 16m" / "9h 16m" from /proc/uptime
+uptime_human()
+{
+  local s="$(cut -d. -f1 /proc/uptime 2>/dev/null)"
+  s="${s:-0}"
+  local d=$((s / 86400)) h=$((s % 86400 / 3600)) m=$((s % 3600 / 60))
+  if [ "$d" -gt 0 ]; then echo "${d}d ${h}h ${m}m"; else echo "${h}h ${m}m"; fi
+}
+
+# Human-readable size from KB
+kb_human()
+{
+  awk -v k="${1:-0}" 'BEGIN {
+    if (k >= 1048576) printf "%.1f GB", k / 1048576;
+    else if (k >= 1024) printf "%.0f MB", k / 1024;
+    else printf "%d KB", k }'
+}
+
+# "used_kb total_kb percent" for the filesystem holding $1. Busybox df may
+# wrap long device names onto their own line, so parse the last line only.
+fs_usage()
+{
+  df -k "$1" 2>/dev/null | awk '{ last = $0 } END {
+    n = split(last, a, " ");
+    if (n >= 6) { t = a[2]; u = a[3]; p = a[5] } else { t = a[1]; u = a[2]; p = a[4] }
+    sub("%", "", p); print u + 0, t + 0, p + 0 }'
+}
+
 render_header()
 {
   local page_title="$1"
   local active_tab="$2"
   local cam_host="$(cat /etc/hostname 2>/dev/null || echo 'XiaoFang')"
-  local cam_ip="$(ifconfig wlan0 2>/dev/null | grep 'inet addr:' | cut -d: -f2 | awk '{print $1}')"
-  [ -z "$cam_ip" ] && cam_ip="$SERVER_ADDR"
+  local cam_ip="$(cam_ip)"
 
   if [ "$HEADERS_SENT" != "1" ]; then
     echo "Content-type: text/html; charset=utf-8"
@@ -162,12 +204,13 @@ render_header()
     HEADERS_SENT=1
   fi
 
-  local nav_status="" nav_camera="" nav_scripts="" nav_network="" nav_security=""
+  local nav_status="" nav_camera="" nav_scripts="" nav_network="" nav_system="" nav_security=""
   case "$active_tab" in
     status)   nav_status="active" ;;
     camera)   nav_camera="active" ;;
     scripts)  nav_scripts="active" ;;
     network)  nav_network="active" ;;
+    system)   nav_system="active" ;;
     security) nav_security="active" ;;
   esac
 
@@ -180,6 +223,7 @@ render_header()
 <title>${page_title} — ${cam_host}</title>
 <style>
 :root {
+  color-scheme: dark;
   --bg: #0f172a;
   --bg-card: #1e293b;
   --bg-card-alt: #0b1120;
@@ -277,13 +321,13 @@ body {
 }
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr));
   gap: 1rem;
   margin-bottom: 1.25rem;
 }
 .grid-2 {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr));
   gap: 1.25rem;
   margin-bottom: 1.25rem;
 }
@@ -299,6 +343,8 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.6rem;
   margin-bottom: 1rem;
   padding-bottom: 0.75rem;
   border-bottom: 1px solid var(--border);
@@ -321,6 +367,7 @@ body {
   border-radius: 999px;
   font-size: 0.75rem;
   font-weight: 600;
+  white-space: nowrap;
 }
 .badge-success { background: var(--success-bg); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.3); }
 .badge-warn { background: var(--warn-bg); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.3); }
@@ -343,7 +390,7 @@ body {
 .form-group { margin-bottom: 1rem; }
 .form-row {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
   gap: 1rem;
   margin-bottom: 1rem;
 }
@@ -420,7 +467,8 @@ pre.codebox {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 0.78rem;
   color: #cbd5e1;
-  overflow-x: auto;
+  overflow: auto;
+  max-width: 100%;
   max-height: 360px;
   line-height: 1.45;
 }
@@ -446,6 +494,67 @@ pre.codebox {
   font-size: 0.82rem;
   color: #38bdf8;
 }
+/* Grid children may shrink below their content (long <pre>, URLs) */
+.grid > *, .grid-2 > *, .form-row > *, .dash-top > * { min-width: 0; }
+/* Dark native scrollbars */
+* { scrollbar-color: #334155 transparent; scrollbar-width: thin; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #334155; border-radius: 8px; border: 2px solid var(--bg-card-alt); }
+.nowrap { white-space: nowrap; }
+pre.codebox.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+.btn-row { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
+.header-actions { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+.cell-sub { font-size: 0.74rem; color: var(--text-muted); margin-top: 0.3rem; }
+.hint { font-size: 0.78rem; color: var(--text-muted); }
+details > summary { cursor: pointer; color: var(--text); font-weight: 600; font-size: 0.95rem; list-style-position: inside; }
+details[open] > summary { margin-bottom: 0.85rem; }
+/* Dashboard: live view beside a stack of compact KPI cards */
+.dash-top { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); gap: 1rem; margin-bottom: 1.25rem; align-items: start; }
+.kpi-stack { display: grid; gap: 0.75rem; align-content: start; }
+.kpi-stack .card { margin-bottom: 0; padding: 0.9rem 1.1rem; }
+.kpi-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.2rem; }
+.kpi-head .kpi-label { margin-bottom: 0; }
+.kpi-stack .kpi-val { font-size: 1.15rem; margin-bottom: 0.15rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.preview-frame { background: #0b1329; border-radius: 8px; aspect-ratio: 16 / 9; display: flex; align-items: center; justify-content: center; overflow: hidden; margin-bottom: 0.85rem; }
+.preview-frame img { width: 100%; height: 100%; object-fit: contain; display: block; cursor: pointer; }
+.preview-frame.wide { max-width: 760px; margin-left: auto; margin-right: auto; }
+.url-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.6rem; }
+.url-row .code-inline { overflow-wrap: anywhere; }
+.kv { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+.kv td { padding: 0.45rem 0; border-bottom: 1px solid var(--border); }
+.kv td:last-child { text-align: right; color: var(--text-muted); font-family: ui-monospace, monospace; font-size: 0.8rem; }
+.meter-row { margin-bottom: 0.9rem; }
+.meter-row .meter-head { display: flex; justify-content: space-between; font-size: 0.82rem; color: #cbd5e1; }
+/* Sticky "unsaved changes" bar */
+.sticky-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 200; display: none; background: rgba(15, 23, 42, 0.97); border-top: 1px solid var(--accent-hover); box-shadow: 0 -6px 20px rgba(0, 0, 0, 0.45); backdrop-filter: blur(8px); }
+.sticky-bar.show { display: block; }
+.sticky-inner { max-width: 1180px; margin: 0 auto; padding: 0.7rem 1.25rem; display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; font-size: 0.875rem; color: #fde68a; }
+body.has-sticky { padding-bottom: 5rem; }
+@media (max-width: 860px) {
+  .dash-top { grid-template-columns: 1fr; }
+}
+@media (max-width: 720px) {
+  .topbar-inner { padding: 0.6rem 0.9rem; }
+  .nav { width: 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .nav::-webkit-scrollbar { display: none; }
+  .nav a { white-space: nowrap; }
+  .container { padding: 0 0.8rem; margin-top: 1rem; }
+  .card { padding: 1rem; }
+  .alert { padding: 0.8rem 0.9rem; }
+  /* Tables marked .tbl-stack become one card per row */
+  table.tbl-stack thead { display: none; }
+  table.tbl-stack, table.tbl-stack tbody, table.tbl-stack tr, table.tbl-stack td { display: block; width: 100%; }
+  table.tbl-stack tr { border: 1px solid var(--border); border-radius: 10px; padding: 0.55rem 0.8rem; margin-bottom: 0.75rem; background: var(--bg-card-alt); }
+  table.tbl-stack tr:hover td { background: transparent; }
+  table.tbl-stack td { border: none; padding: 0.3rem 0; display: flex; justify-content: space-between; align-items: flex-start; gap: 0.75rem; text-align: right !important; }
+  table.tbl-stack td::before { content: attr(data-label); color: var(--text-muted); font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.04em; text-align: left; flex-shrink: 0; padding-top: 0.15rem; }
+  table.tbl-stack td.td-name { font-size: 0.95rem; }
+  table.tbl-stack td.td-name::before, table.tbl-stack td.td-desc::before, table.tbl-stack td.td-actions::before { display: none; }
+  table.tbl-stack td.td-desc { display: block; text-align: left !important; padding-top: 0; }
+  table.tbl-stack td.td-actions { justify-content: flex-start; flex-wrap: wrap; white-space: normal !important; padding-top: 0.55rem; }
+  table.tbl-stack td.td-actions form, table.tbl-stack td.td-actions a { margin-left: 0 !important; }
+}
 </style>
 </head>
 <body>
@@ -463,6 +572,7 @@ pre.codebox {
       <a href="/cgi-bin/camera" class="${nav_camera}">Camera &amp; RTSP</a>
       <a href="/cgi-bin/scripts" class="${nav_scripts}">Services</a>
       <a href="/cgi-bin/network" class="${nav_network}">Wi-Fi Network</a>
+      <a href="/cgi-bin/system" class="${nav_system}">System</a>
       <a href="/cgi-bin/security" class="${nav_security}">Security</a>
       <a href="/cgi-bin/login?cmd=logout" class="logout">Logout</a>
     </nav>
@@ -507,6 +617,20 @@ function togglePwd(id) {
   var el = document.getElementById(id);
   if (el) el.type = (el.type === "password") ? "text" : "password";
 }
+function refreshSnapshot(btn) {
+  var img = document.getElementById("preview-img");
+  if (!img) return;
+  if (btn) { btn.disabled = true; btn.dataset.label = btn.innerText; btn.innerText = "Capturing..."; }
+  var done = function() { if (btn) { btn.disabled = false; btn.innerText = btn.dataset.label; } };
+  img.onload = done;
+  img.onerror = done;
+  img.src = "/cgi-bin/snapshot.cgi?t=" + new Date().getTime();
+}
+// Log boxes (pre.tail) open scrolled to the newest entry
+(function() {
+  var boxes = document.querySelectorAll("pre.tail");
+  for (var i = 0; i < boxes.length; i++) boxes[i].scrollTop = boxes[i].scrollHeight;
+})();
 </script>
 </body>
 </html>

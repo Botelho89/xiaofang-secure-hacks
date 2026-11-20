@@ -1,0 +1,306 @@
+#!/bin/sh
+# ==============================================================================
+# system - Device identity, operating mode, maintenance and diagnostics
+# ==============================================================================
+. ./func.cgi
+require_auth
+
+# Timezone catalogue: "POSIX TZ|Label". Lines starting with "#" are groups.
+# uClibc reads /etc/TZ as a POSIX string (no zoneinfo database on the camera),
+# so each city maps to its POSIX rule. Every entry was checked on the camera
+# against the IANA zone (winter and summer of both hemispheres).
+TZ_CHOICES='#Brazil
+BRT3|Brasília, São Paulo, Rio de Janeiro, South and Northeast (UTC−3)
+AMT4|Manaus, Cuiabá, Porto Velho, Boa Vista (UTC−4)
+ACT5|Rio Branco, Acre (UTC−5)
+FNT2|Fernando de Noronha (UTC−2)
+#South America
+ART3|Buenos Aires (UTC−3)
+UYT3|Montevideo (UTC−3)
+PYT3|Asunción (UTC−3)
+BOT4|La Paz (UTC−4)
+CLT4CLST,M9.1.6/24,M4.1.6/24|Santiago (UTC−4, summer UTC−3)
+PET5|Lima (UTC−5)
+COT5|Bogotá (UTC−5)
+VET4|Caracas (UTC−4)
+#North America
+EST5EDT,M3.2.0,M11.1.0|New York, Miami, Toronto (Eastern, UTC−5/−4)
+CST6CDT,M3.2.0,M11.1.0|Chicago, Dallas (Central, UTC−6/−5)
+MST7MDT,M3.2.0,M11.1.0|Denver (Mountain, UTC−7/−6)
+MST7|Phoenix (UTC−7, no DST)
+PST8PDT,M3.2.0,M11.1.0|Los Angeles, Vancouver (Pacific, UTC−8/−7)
+CST6|Mexico City (UTC−6)
+#Europe and Africa
+UTC0|UTC (Coordinated Universal Time)
+GMT0BST,M3.5.0/1,M10.5.0|London, Dublin (UTC+0/+1)
+WET0WEST,M3.5.0/1,M10.5.0|Lisbon (UTC+0/+1)
+CET-1CEST,M3.5.0,M10.5.0/3|Madrid, Paris, Berlin, Rome (UTC+1/+2)
+EET-2EEST,M3.5.0/3,M10.5.0/4|Athens, Helsinki, Kyiv (UTC+2/+3)
+WAT-1|Luanda, Lagos (UTC+1)
+CAT-2|Maputo, Johannesburg (UTC+2)
+#Asia and Oceania
+IST-5:30|India (UTC+5:30)
+CST-8|Beijing, Shanghai (UTC+8)
+JST-9|Tokyo (UTC+9)
+AEST-10AEDT,M10.1.0,M4.1.0/3|Sydney, Melbourne (UTC+10/+11)'
+
+# Prints the label of a catalogue entry; fails when the value is not listed.
+tz_label()
+{
+  printf '%s\n' "$TZ_CHOICES" | awk -F'|' -v v="$1" '$1 == v { print $2; f = 1 } END { exit !f }'
+}
+
+# Routine driver chatter that buries real events in the log views:
+# Realtek Wi-Fi, ISP auto-exposure fps changes and per-snapshot codec setup.
+LOG_NOISE='RTL871X|CID_WAKEUP|rssi_level|ubIdx = |uwMaxExpL|snx_vc|snx_vb2_alloc|alloc size='
+
+MSG_OK=""
+MSG_ERR=""
+
+if [ "$REQUEST_METHOD" = "POST" ]; then
+  if ! verify_csrf; then
+    MSG_ERR="Invalid CSRF security token. Please refresh the page."
+  else
+    case "$F_form_action" in
+      set_sys)
+        clean_tz=""
+        if tz_label "$F_tz" >/dev/null || [ "$F_tz" = "$(cat /etc/TZ 2>/dev/null)" ]; then
+          clean_tz="$F_tz"
+        fi
+        clean_host="$(printf '%s' "$F_hostname" | sed 's/[^a-zA-Z0-9._-]//g')"
+        if [ -n "$clean_tz" ]; then
+          echo "$clean_tz" > /etc/TZ
+          export TZ="$clean_tz"
+        fi
+        if [ -n "$clean_host" ]; then
+          echo "$clean_host" > /etc/hostname
+          hostname "$clean_host" 2>/dev/null
+        fi
+        MSG_OK="Timezone and hostname saved. The web console uses the new timezone now; SSH and system logs switch to it after a reboot."
+        ;;
+      sync_ntp)
+        if [ -x "$SCRIPT_DIR/02-ntpd" ]; then
+          "$SCRIPT_DIR/02-ntpd" restart >/dev/null 2>&1 &
+        else
+          killall ntpd 2>/dev/null
+          ntpd -p pool.ntp.org -p time.google.com -p a.st1.ntp.br -p b.st1.ntp.br &
+        fi
+        MSG_OK="NTP clock synchronization initiated in background."
+        ;;
+      apply_cfg)
+        h_en=0
+        c_dis=0
+        [ -n "$F_hacks_enable" ] && h_en=1
+        [ -n "$F_disable_cloud" ] && c_dis=1
+        if [ -f /etc/fang_hacks.cfg ]; then
+          sed -i "s/^HACKS_ENABLED=.*/HACKS_ENABLED=$h_en/; s/^DISABLE_CLOUD=.*/DISABLE_CLOUD=$c_dis/" /etc/fang_hacks.cfg
+        fi
+        MSG_OK="Startup parameters saved to /etc/fang_hacks.cfg."
+        ;;
+      reboot_cam)
+        render_header "Rebooting Camera..." "system"
+        cat << 'EOF'
+<div class="card" style="text-align:center;padding:2.5rem 1.5rem;">
+  <h2 style="margin-bottom:0.75rem;">Safely rebooting the camera...</h2>
+  <p style="color:var(--text-muted);margin-bottom:1.5rem;">Flushing filesystem buffers (<code>sync</code>) and issuing <code>reboot -f</code>. The console will reload automatically in about 30 seconds.</p>
+  <a href="/cgi-bin/status" class="btn">Return to Dashboard</a>
+</div>
+<script>setTimeout(function(){ window.location.href="/cgi-bin/status"; }, 30000);</script>
+EOF
+        render_footer
+        ( sleep 1; sync; /sbin/reboot -f ) >/dev/null 2>&1 &
+        exit 0
+        ;;
+    esac
+  fi
+fi
+
+[ -f /etc/fang_hacks.cfg ] && . /etc/fang_hacks.cfg
+
+# Identity & time
+CUR_TZ="$(cat /etc/TZ 2>/dev/null)"
+[ -z "$CUR_TZ" ] && CUR_TZ="BRT3"
+CUR_HOST="$(cat /etc/hostname 2>/dev/null)"
+[ -z "$CUR_HOST" ] && CUR_HOST="$(hostname 2>/dev/null)"
+[ -z "$CUR_HOST" ] && CUR_HOST="iSmartCam"
+ESC_HOST="$(html_escape "$CUR_HOST")"
+ESC_TZ="$(html_escape "$CUR_TZ")"
+
+# <option> list; a custom value already in /etc/TZ stays selectable.
+TZ_OPTIONS=""
+if ! tz_label "$CUR_TZ" >/dev/null; then
+  TZ_OPTIONS="<option value=\"${ESC_TZ}\" selected>Custom: ${ESC_TZ}</option>"
+fi
+TZ_OPTIONS="${TZ_OPTIONS}$(printf '%s\n' "$TZ_CHOICES" | awk -F'|' -v cur="$CUR_TZ" '
+  /^#/ { if (open) print "</optgroup>"; print "<optgroup label=\"" substr($0, 2) "\">"; open = 1; next }
+  { printf "<option value=\"%s\"%s>%s</option>\n", $1, ($1 == cur ? " selected" : ""), $2 }
+  END { if (open) print "</optgroup>" }')"
+
+# Firmware & hardware facts
+FW_VER=""
+if [ -f /etc/os-release ]; then
+  FW_VER="$(grep -E '^(PRETTY_NAME|VERSION)=' /etc/os-release 2>/dev/null | head -n 1 | cut -d'=' -f2 | tr -d '\"')"
+fi
+[ -z "$FW_VER" ] && [ -f /etc/version ] && FW_VER="$(cat /etc/version 2>/dev/null)"
+[ -z "$FW_VER" ] && FW_VER="1.0 (3.0.3.56)"
+KERNEL="$(uname -r)"
+UPTIME_STR="$(uptime_human)"
+LOAD_AVG="$(awk '{print $1" · "$2" · "$3}' /proc/loadavg)"
+WIFI_MAC="$(ifconfig wlan0 2>/dev/null | awk '/HWaddr/ {print $5}')"
+
+# Storage
+set -- $(fs_usage /)
+SD_USED="$1"; SD_TOTAL="$2"; SD_PCT="$3"
+set -- $(fs_usage /tmp)
+TMP_USED="$1"; TMP_TOTAL="$2"; TMP_PCT="$3"
+DF_OUT="$(df -h 2>/dev/null)"
+
+# Processes: the RTSP server receives "-A user:pass" on its command line
+PS_OUT="$(ps 2>/dev/null | sed 's/\(-A [^: ]*:\)[^ ]*/\1******/')"
+PROC_COUNT="$(printf '%s\n' "$PS_OUT" | sed 1d | grep -c -v '\[')"
+
+# Logs
+SYSLOG_OUT="$(logread 2>/dev/null | grep -v -E "$LOG_NOISE" | tail -n 80)"
+DMESG_OUT="$(dmesg 2>/dev/null | grep -v -E "$LOG_NOISE" | tail -n 60)"
+WIFI_LOG="$(cat /tmp/wifi_switch.log 2>/dev/null || echo 'No transitions recorded yet.')"
+
+render_header "System" "system"
+
+if [ -n "$MSG_OK" ]; then
+  echo "<div class='alert alert-success'>$(html_escape "$MSG_OK")</div>"
+fi
+if [ -n "$MSG_ERR" ]; then
+  echo "<div class='alert alert-danger'>$(html_escape "$MSG_ERR")</div>"
+fi
+
+cat << EOF
+<div class="grid-2">
+  <div class="card" style="margin-bottom:0;">
+    <div class="card-header">
+      <div class="card-title">Identity &amp; Time</div>
+      <span class="badge badge-muted">$(date '+%Y-%m-%d %H:%M:%S')</span>
+    </div>
+    <form method="post" action="/cgi-bin/system">
+      <input type="hidden" name="csrf" value="${CSRF_TOKEN}">
+      <input type="hidden" name="form_action" value="set_sys">
+      <div class="form-group">
+        <label for="hostname">Device Name (Hostname)</label>
+        <input type="text" id="hostname" name="hostname" value="${ESC_HOST}" required>
+      </div>
+      <div class="form-group">
+        <label for="tz">Timezone</label>
+        <select id="tz" name="tz" required>
+${TZ_OPTIONS}
+        </select>
+      </div>
+      <div class="btn-row">
+        <button type="submit" class="btn btn-sm">Save Changes</button>
+        <button type="submit" form="ntp-form" class="btn btn-secondary btn-sm">Sync Clock via NTP</button>
+      </div>
+    </form>
+    <form method="post" action="/cgi-bin/system" id="ntp-form">
+      <input type="hidden" name="csrf" value="${CSRF_TOKEN}">
+      <input type="hidden" name="form_action" value="sync_ntp">
+    </form>
+  </div>
+
+  <div class="card" style="margin-bottom:0;">
+    <div class="card-header">
+      <div class="card-title">Operating Mode &amp; Cloud</div>
+      $( [ "${DISABLE_CLOUD:-1}" = "1" ] && echo "<span class='badge badge-success'>Local Isolation</span>" || echo "<span class='badge badge-warn'>Cloud Allowed</span>" )
+    </div>
+    <form method="post" action="/cgi-bin/system">
+      <input type="hidden" name="csrf" value="${CSRF_TOKEN}">
+      <input type="hidden" name="form_action" value="apply_cfg">
+      <div class="form-group">
+        <label style="display:flex;align-items:flex-start;gap:0.55rem;cursor:pointer;">
+          <input type="checkbox" name="hacks_enable" value="1" style="margin-top:0.2rem;" $([ "${HACKS_ENABLED:-1}" = "1" ] && echo "checked")>
+          <span>Keep custom scripts active at boot (<code>HACKS_ENABLED</code>)</span>
+        </label>
+      </div>
+      <div class="form-group">
+        <label style="display:flex;align-items:flex-start;gap:0.55rem;cursor:pointer;">
+          <input type="checkbox" name="disable_cloud" value="1" style="margin-top:0.2rem;" $([ "${DISABLE_CLOUD:-1}" = "1" ] && echo "checked")>
+          <span>Completely disable Xiaomi cloud services at boot (<code>DISABLE_CLOUD</code>)</span>
+        </label>
+      </div>
+      <button type="submit" class="btn btn-sm">Apply Configuration</button>
+    </form>
+  </div>
+</div>
+
+<div class="grid-2">
+  <div class="card" style="margin-bottom:0;">
+    <div class="card-header">
+      <div class="card-title">Firmware &amp; Maintenance</div>
+    </div>
+    <table class="kv">
+      <tr><td>Firmware</td><td>$(html_escape "$FW_VER")</td></tr>
+      <tr><td>Kernel</td><td>${KERNEL}</td></tr>
+      <tr><td>Uptime</td><td>${UPTIME_STR}</td></tr>
+      <tr><td>Load average (1 · 5 · 15 min)</td><td>${LOAD_AVG}</td></tr>
+      <tr><td>Wi-Fi MAC address</td><td>${WIFI_MAC}</td></tr>
+    </table>
+    <div style="margin-top:1rem;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.75rem;">
+      <div class="hint">Clean restart: <code>sync</code> then <code>reboot -f</code></div>
+      <form method="post" action="/cgi-bin/system" onsubmit="return confirm('Reboot camera now?');" style="margin:0;">
+        <input type="hidden" name="csrf" value="${CSRF_TOKEN}">
+        <input type="hidden" name="form_action" value="reboot_cam">
+        <button type="submit" class="btn btn-danger btn-sm">Reboot Camera</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:0;">
+    <div class="card-header">
+      <div class="card-title">Storage</div>
+    </div>
+    <div class="meter-row">
+      <div class="meter-head"><span>MicroSD card (system)</span><span>$(kb_human "$SD_USED") / $(kb_human "$SD_TOTAL") &bull; ${SD_PCT}%</span></div>
+      <div class="progress"><div class="progress-bar" style="width:${SD_PCT}%;"></div></div>
+    </div>
+    <div class="meter-row">
+      <div class="meter-head"><span>RAM disk (<code>/tmp</code>: logs, sessions)</span><span>$(kb_human "$TMP_USED") / $(kb_human "$TMP_TOTAL") &bull; ${TMP_PCT}%</span></div>
+      <div class="progress"><div class="progress-bar" style="width:${TMP_PCT}%;"></div></div>
+    </div>
+    <details>
+      <summary>All mounted filesystems</summary>
+      <pre class="codebox">$(html_escape "$DF_OUT")</pre>
+    </details>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <div class="card-title">System Log (<code>logread</code>)</div>
+    <span class="badge badge-success">RAM Ring Buffer</span>
+  </div>
+  <pre class="codebox tail">$(html_escape "$SYSLOG_OUT")</pre>
+  <div class="hint" style="margin-top:0.4rem;">Newest entries at the bottom. Routine driver messages (Wi-Fi, ISP exposure, video codec) are hidden; full log via SSH: <code>logread</code>.</div>
+</div>
+
+<div class="grid-2">
+  <div class="card" style="margin-bottom:0;">
+    <div class="card-header">
+      <div class="card-title">Kernel Messages (<code>dmesg</code>)</div>
+    </div>
+    <pre class="codebox tail">$(html_escape "$DMESG_OUT")</pre>
+  </div>
+  <div class="card" style="margin-bottom:0;">
+    <div class="card-header">
+      <div class="card-title">Wi-Fi &amp; SETUP Button History</div>
+      <span class="badge badge-muted">/tmp/wifi_switch.log</span>
+    </div>
+    <pre class="codebox tail wrap">$(html_escape "$WIFI_LOG")</pre>
+  </div>
+</div>
+
+<div class="card">
+  <details>
+    <summary>Running processes (${PROC_COUNT} user-space)</summary>
+    <pre class="codebox">$(html_escape "$PS_OUT")</pre>
+  </details>
+</div>
+EOF
+
+render_footer

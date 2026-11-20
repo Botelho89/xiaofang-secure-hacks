@@ -71,8 +71,8 @@ fi
 if [ -r /proc/net/rtl8188eu/wlan0/ap_info ]; then
   CUR_SSID="$(grep '^SSID=' /proc/net/rtl8188eu/wlan0/ap_info 2>/dev/null | cut -d= -f2-)"
   CUR_AP="$(grep "^sta's macaddr:" /proc/net/rtl8188eu/wlan0/ap_info 2>/dev/null | cut -d: -f2-)"
-  CUR_QUAL="$(grep '^signal_qual:' /proc/net/rtl8188eu/wlan0/rx_signal 2>/dev/null | cut -d: -f2)% (RSSI $(grep '^rssi:' /proc/net/rtl8188eu/wlan0/rx_signal 2>/dev/null | cut -d: -f2) dBm)"
-  CUR_SIG="$(grep '^signal_strength:' /proc/net/rtl8188eu/wlan0/rx_signal 2>/dev/null | cut -d: -f2)%"
+  CUR_QUAL="$(grep '^signal_qual:' /proc/net/rtl8188eu/wlan0/rx_signal 2>/dev/null | cut -d: -f2)%"
+  CUR_SIG="RSSI $(grep '^rssi:' /proc/net/rtl8188eu/wlan0/rx_signal 2>/dev/null | cut -d: -f2) dBm &bull; signal level $(grep '^signal_strength:' /proc/net/rtl8188eu/wlan0/rx_signal 2>/dev/null | cut -d: -f2)%"
 else
   CUR_SSID="$(iwconfig wlan0 2>/dev/null | grep 'ESSID:' | cut -d'"' -f2)"
   CUR_AP="$(iwconfig wlan0 2>/dev/null | grep -o 'Access Point: [0-9A-Fa-f:]*' | awk '{print $3}')"
@@ -115,9 +115,9 @@ cat << EOF
     <div class="kpi-sub">Mask: <code>${CUR_MASK:-N/A}</code> &bull; Gateway: <code>${CUR_GW:-N/A}</code></div>
   </div>
   <div class="card" style="margin-bottom:0;">
-    <div class="kpi-label">Signal Quality</div>
+    <div class="kpi-label">Link Quality</div>
     <div class="kpi-val">${CUR_QUAL:-N/A}</div>
-    <div class="kpi-sub">Level: ${CUR_SIG:-N/A}</div>
+    <div class="kpi-sub">${CUR_SIG:-N/A} &bull; instant reading</div>
   </div>
 </div>
 
@@ -164,7 +164,7 @@ cat << EOF
 EOF
 
 if [ "$F_scan" = "1" ]; then
-  echo "<div class='tbl-wrap'><table class='tbl'><thead><tr><th>SSID</th><th>Signal</th><th>Security</th><th></th></tr></thead><tbody>"
+  echo "<div class='tbl-wrap'><table class='tbl tbl-stack'><thead><tr><th>SSID</th><th>Signal</th><th>Security</th><th></th></tr></thead><tbody>"
   /sbin/iwlist wlan0 scan 2>/dev/null | awk '
 /Cell [0-9]+/ {
     if (ssid != "") { print ssid "\t" bssid "\t" enc "\t" qual; }
@@ -189,7 +189,7 @@ if [ "$F_scan" = "1" ]; then
 }
 END {
     if (ssid != "") { print ssid "\t" bssid "\t" enc "\t" qual; }
-}' | sort -rgk4 | while IFS="$(printf '\t')" read -r s_ssid s_bssid s_enc s_qual; do
+}' | sort -t "$(printf '\t')" -k4,4nr | while IFS="$(printf '\t')" read -r s_ssid s_bssid s_enc s_qual; do
     [ -z "$s_ssid" ] && continue
     esc_s="$(html_escape "$s_ssid")"
     echo "<tr>"

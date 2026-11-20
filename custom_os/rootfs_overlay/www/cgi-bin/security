@@ -48,20 +48,6 @@ EOF
         sync
         MSG_OK="Hardening applied: FTP and Telnet stopped/disabled, and sensitive file permissions restricted (0600)."
         ;;
-      reboot_cam)
-        render_header "Rebooting Camera..." "security"
-        cat << 'EOF'
-<div class="card" style="text-align:center;padding:2.5rem 1.5rem;">
-  <h2 style="margin-bottom:0.75rem;">Safely rebooting the camera...</h2>
-  <p style="color:var(--text-muted);margin-bottom:1.5rem;">Flushing filesystem buffers (<code>sync</code>) and issuing <code>reboot -f</code>. The console will reload automatically in about 20 seconds.</p>
-  <a href="/cgi-bin/status" class="btn">Return to Dashboard</a>
-</div>
-<script>setTimeout(function(){ window.location.href="/cgi-bin/status"; }, 22000);</script>
-EOF
-        render_footer
-        ( sleep 1; sync; /sbin/reboot -f ) >/dev/null 2>&1 &
-        exit 0
-        ;;
     esac
   fi
 fi
@@ -75,7 +61,7 @@ TELNET_RUN="$(pidof telnetd 2>/dev/null)"
 FTP_EXEC=0; [ -x "$SCRIPT_DIR/12-ftpd" ] && FTP_EXEC=1
 TEL_EXEC=0; [ -x "$SCRIPT_DIR/10-telnetd" ] && TEL_EXEC=1
 
-render_header "Security &amp; System" "security"
+render_header "Security" "security"
 
 if [ -n "$MSG_OK" ]; then
   echo "<div class='alert alert-success'>$(html_escape "$MSG_OK")</div>"
@@ -92,7 +78,7 @@ cat << EOF
       <form method="post" action="/cgi-bin/security" style="margin:0;">
         <input type="hidden" name="csrf" value="${CSRF_TOKEN}">
         <input type="hidden" name="form_action" value="harden_now">
-        <button type="submit" class="btn btn-sm">Enforce Hardening</button>
+        <button type="submit" class="btn btn-sm" title="Stops and disables FTP and Telnet, and restricts config file permissions to 0600">Enforce Hardening</button>
       </form>
     </div>
     <table class="tbl">
@@ -134,14 +120,6 @@ cat << EOF
       </tbody>
     </table>
 
-    <div style="margin-top:1.25rem;padding-top:1rem;border-top:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.75rem;">
-      <div style="font-size:0.82rem;color:var(--text-muted);">Clean hardware restart (<code>sync &amp;&amp; reboot -f</code>):</div>
-      <form method="post" action="/cgi-bin/security" onsubmit="return confirm('Reboot camera now?');" style="margin:0;">
-        <input type="hidden" name="csrf" value="${CSRF_TOKEN}">
-        <input type="hidden" name="form_action" value="reboot_cam">
-        <button type="submit" class="btn btn-danger btn-sm">Reboot Camera Now</button>
-      </form>
-    </div>
   </div>
 
   <div class="card" style="margin-bottom:0;">
@@ -173,28 +151,6 @@ cat << EOF
   </div>
 </div>
 
-<div class="card" style="margin-top:1.25rem;">
-  <div class="card-header">
-    <div class="card-title">Wi-Fi Toggle &amp; SETUP Button History (<code>/tmp/wifi_switch.log</code>)</div>
-    <span class="badge badge-success">RAM Memory</span>
-  </div>
-  <pre class="codebox">$(html_escape "$(cat /tmp/wifi_switch.log 2>/dev/null || echo 'No transitions recorded yet.')")</pre>
-</div>
-
-<div class="card">
-  <div class="card-header">
-    <div class="card-title">In-Memory System Logs (<code>logread / syslog</code>)</div>
-    <span class="badge badge-success">Ring Buffer (Zero SD Wear)</span>
-  </div>
-  <pre class="codebox">$(html_escape "$(logread 2>/dev/null | grep -v 'RTL871X' | tail -n 50)")</pre>
-</div>
-
-<div class="card">
-  <div class="card-header">
-    <div class="card-title">Recent Kernel Messages (<code>dmesg</code>)</div>
-  </div>
-  <pre class="codebox">$(html_escape "$(dmesg 2>/dev/null | grep -v 'RTL871X' | tail -n 45)")</pre>
-</div>
 EOF
 
 render_footer

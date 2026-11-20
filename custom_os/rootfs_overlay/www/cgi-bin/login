@@ -8,6 +8,7 @@ INFO_MSG=""
 NOW="$(date +%s 2>/dev/null || echo 0)"
 SAFE_IP="$(printf '%s' "$REMOTE_ADDR" | sed 's/[^0-9a-fA-F.:]/_/g')"
 FAIL_FILE="$SESSION_DIR/fail_${SAFE_IP}"
+LOGIN_IP="$(cam_ip)"
 
 if [ "$F_cmd" = "logout" ]; then
   sid="$(get_cookie_sid)"
@@ -193,7 +194,7 @@ button:hover { opacity: 0.92; }
     <div class="logo-wrap">
       <div class="logo-badge">XF</div>
       <h1>${CAM_HOST}</h1>
-      <div class="subtitle">Secure Control Panel &bull; ${SERVER_ADDR}</div>
+      <div class="subtitle">Secure Control Panel${LOGIN_IP:+ &bull; ${LOGIN_IP}}</div>
     </div>
 EOF
 

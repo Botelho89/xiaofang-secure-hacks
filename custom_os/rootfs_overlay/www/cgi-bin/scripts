@@ -87,16 +87,17 @@ fi
 cat << EOF
 <div class="card">
   <div class="card-header">
-    <div class="card-title">Services &amp; Startup Scripts (<code>${SCRIPT_HOME}</code>)</div>
+    <div class="card-title">Services &amp; Startup Scripts</div>
+    <span class="badge badge-muted">${SCRIPT_HOME}</span>
   </div>
   <div class="tbl-wrap">
-    <table class="tbl">
+    <table class="tbl tbl-stack">
       <thead>
         <tr>
           <th>Service</th>
           <th>Description</th>
-          <th>Boot Auto-start</th>
-          <th>Current Status</th>
+          <th>At Boot</th>
+          <th>Status</th>
           <th style="text-align:right;">Actions</th>
         </tr>
       </thead>
@@ -123,18 +124,30 @@ if [ -d "$SCRIPT_HOME" ]; then
     fi
 
     if [ "$is_exec" = "1" ]; then
-      boot_badge="<span class='badge badge-success'>Enabled at Boot</span>"
+      boot_badge="<span class='badge badge-success'>Enabled</span>"
     else
       boot_badge="<span class='badge badge-muted'>Disabled</span>"
     fi
+    run_detail=""
 
-    if [ "$has_status" = "1" ]; then
+    if [ "$has_status" = "1" ] && [ "$s" = "00-stop-cloud" ]; then
+      # Guard task: "running" means the cloud daemons are kept down
+      if [ "$st_rc" = "0" ]; then
+        run_badge="<span class='badge badge-success'>Enforced</span>"
+        is_running=1
+      else
+        run_badge="<span class='badge badge-danger'>Cloud Active</span>"
+        is_running=0
+      fi
+      run_detail="$(html_escape "$st_out")"
+    elif [ "$has_status" = "1" ]; then
       if [ "$st_rc" = "0" ] && [ -n "$st_out" ] && [ "$st_out" != "no pid" ]; then
         if [ "$s" = "10-telnetd" ] || [ "$s" = "12-ftpd" ]; then
-          run_badge="<span class='badge badge-danger'>RUNNING ($(html_escape "$st_out"))</span>"
+          run_badge="<span class='badge badge-danger'>Exposed</span>"
         else
-          run_badge="<span class='badge badge-success'>RUNNING ($(html_escape "$st_out"))</span>"
+          run_badge="<span class='badge badge-success'>Running</span>"
         fi
+        run_detail="$(html_escape "$st_out")"
         is_running=1
       else
         run_badge="<span class='badge badge-muted'>Stopped</span>"
@@ -146,11 +159,15 @@ if [ -d "$SCRIPT_HOME" ]; then
     fi
 
     echo "<tr>"
-    echo "<td><strong><code>$(html_escape "$s")</code></strong></td>"
-    echo "<td style='color:var(--text-muted);font-size:0.82rem;'>$s_desc</td>"
-    echo "<td>$boot_badge</td>"
-    echo "<td>$run_badge</td>"
-    echo "<td style='text-align:right;white-space:nowrap;'>"
+    echo "<td class='td-name nowrap'><strong><code>$(html_escape "$s")</code></strong></td>"
+    echo "<td class='td-desc' style='color:var(--text-muted);font-size:0.82rem;'>$s_desc</td>"
+    echo "<td data-label='At boot'>$boot_badge</td>"
+    if [ -n "$run_detail" ]; then
+      echo "<td data-label='Status'><div>$run_badge<div class='cell-sub'>$run_detail</div></div></td>"
+    else
+      echo "<td data-label='Status'>$run_badge</td>"
+    fi
+    echo "<td class='td-actions' style='text-align:right;white-space:nowrap;'>"
 
     # Start / Stop form
     if [ "$is_running" = "1" ] && [ "$has_stop" = "1" ]; then

@@ -246,22 +246,22 @@ cat << EOF
 <!-- CAMERA PREVIEW CARD -->
 <div class="card">
   <div class="card-header">
-    <div class="card-title">Camera Preview (Real-Time Snapshot)</div>
-    <div style="display:flex;gap:0.5rem;align-items:center;">
+    <div class="card-title">Camera Preview</div>
+    <div class="header-actions">
       <span class="badge ${LDR_BADGE_CLASS}">${LDR_STR}</span>
       <span class="badge badge-muted">Sensor SC2135</span>
       <button type="button" class="btn btn-sm btn-secondary" onclick="refreshPreview(this)">🔄 Refresh Preview</button>
     </div>
   </div>
-  <div style="text-align:center;background:#0b1329;border-radius:8px;padding:0.75rem;margin-bottom:0.85rem;min-height:220px;display:flex;align-items:center;justify-content:center;">
-    <img id="preview-img" src="/cgi-bin/snapshot.cgi?t=${TIMESTAMP}" style="max-width:100%;max-height:420px;border-radius:6px;box-shadow:0 4px 16px rgba(0,0,0,0.5);display:block;margin:0 auto;" alt="Camera Preview">
+  <div class="preview-frame wide">
+    <img id="preview-img" src="/cgi-bin/snapshot.cgi?t=${TIMESTAMP}" alt="Camera Preview" title="Click to refresh" onclick="refreshPreview()">
   </div>
-  <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.75rem;">
-    <div>
+  <div class="url-row">
+    <div style="min-width:0;">
       <div style="font-size:0.78rem;color:var(--text-muted);margin-bottom:0.25rem;">RTSP Stream URL (H.264 @ ${RTSP_FPS:-25} FPS):</div>
       <span class="code-inline">$(html_escape "$SHOW_RTSP")</span>
     </div>
-    <div style="display:flex;gap:0.4rem;">
+    <div class="btn-row">
       <button type="button" class="btn btn-sm" data-copy="$(html_escape "$FULL_RTSP")" onclick="copyText(this.dataset.copy, this)">Copy RTSP URL</button>
       <form method="post" action="/cgi-bin/camera" style="margin:0;">
         <input type="hidden" name="csrf" value="${CSRF_TOKEN}">
@@ -615,7 +615,33 @@ cat << EOF
   </form>
 </div>
 
+<div class="sticky-bar" id="isp-sticky">
+  <div class="sticky-inner">
+    <span>⚠️ Unsaved image settings</span>
+    <div class="btn-row">
+      <button type="button" class="btn btn-secondary btn-sm" onclick="window.location.reload()">Discard</button>
+      <button type="submit" form="isp-form" class="btn btn-sm">💾 Apply Image Settings</button>
+    </div>
+  </div>
+</div>
+
 <script>
+// Show the sticky apply bar as soon as any image setting changes
+function markIspDirty() {
+  var bar = document.getElementById("isp-sticky");
+  if (bar) { bar.classList.add("show"); document.body.classList.add("has-sticky"); }
+}
+(function() {
+  var f = document.getElementById("isp-form");
+  if (!f) return;
+  f.addEventListener("input", markIspDirty);
+  f.addEventListener("change", markIspDirty);
+  f.addEventListener("submit", function() {
+    var bar = document.getElementById("isp-sticky");
+    if (bar) bar.classList.remove("show");
+  });
+})();
+
 function updateBadge(id, val) {
   var badge = document.getElementById("val_" + id);
   if (badge) badge.innerText = val;
@@ -671,6 +697,7 @@ function restoreDefaults() {
     }
   }
 
+  markIspDirty();
   var irEl = document.getElementById("ir_mode");
   if (irEl) irEl.value = "auto";
   var flipEl = document.getElementById("flip");
