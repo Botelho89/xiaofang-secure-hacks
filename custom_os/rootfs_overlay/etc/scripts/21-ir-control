@@ -20,7 +20,7 @@ set_day()
   init_gpio
   gpio_ms1 -n 2 -m 1 -v 1 2>/dev/null
   gpio_aud write 1 0 0 2>/dev/null
-  echo "0x40" > /proc/isp/filter/saturation 2>/dev/null
+  printf "0x%x\n" "${DAY_SATURATION:-64}" > /proc/isp/filter/saturation 2>/dev/null
   printf "0x%x\n" "${DAY_BRIGHTNESS:-64}" > /proc/isp/filter/brightness 2>/dev/null
   printf "0x%x\n" "${DAY_CONTRAST:-32}" > /proc/isp/filter/contrast 2>/dev/null
   printf "0x%x\n" "${DAY_GAMMA:-100}" > /proc/isp/filter/gamma 2>/dev/null
@@ -29,7 +29,7 @@ set_day()
   echo "0x1" > /proc/isp/nr3d/enable 2>/dev/null
   printf "0x%x\n" "${DAY_NR3D:-32}" > /proc/isp/nr3d/intensity 2>/dev/null
   echo "0x1" > /proc/isp/drc/enable 2>/dev/null
-  echo "0x8" > /proc/isp/drc/intensity 2>/dev/null
+  printf "0x%x\n" "${DAY_DRC:-8}" > /proc/isp/drc/intensity 2>/dev/null
 }
 
 set_night()
@@ -47,7 +47,7 @@ set_night()
   echo "0x1" > /proc/isp/nr3d/enable 2>/dev/null
   printf "0x%x\n" "${NIGHT_NR3D:-96}" > /proc/isp/nr3d/intensity 2>/dev/null
   echo "0x1" > /proc/isp/drc/enable 2>/dev/null
-  echo "0x10" > /proc/isp/drc/intensity 2>/dev/null
+  printf "0x%x\n" "${NIGHT_DRC:-16}" > /proc/isp/drc/intensity 2>/dev/null
 }
 
 status()
