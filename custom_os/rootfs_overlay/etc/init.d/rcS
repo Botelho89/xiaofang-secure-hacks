@@ -147,7 +147,7 @@ if [ -x /etc/scripts/20-rtsp-server ]; then
     /etc/scripts/20-rtsp-server start &
 else
     LD_LIBRARY_PATH=/usr/lib /usr/bin/snx_rtsp_server_auth \
-        -W 1920 -H 1080 -Q 15 -b 2048 -F 30 -P 554 -u unicast -a \
+        -W 1920 -H 1080 -Q 15 -b 2048 -F 25 -i 25 -g 25 -P 554 -u unicast -a \
         -A admin:ismart12 >/dev/null 2>&1 &
 fi
 

@@ -10,7 +10,7 @@ CONF_FILE="/etc/camera.conf"
 RTSP_WIDTH="${RTSP_WIDTH:-1920}"
 RTSP_HEIGHT="${RTSP_HEIGHT:-1080}"
 RTSP_BITRATE="${RTSP_BITRATE:-2048}"
-RTSP_FPS="${RTSP_FPS:-30}"
+RTSP_FPS="${RTSP_FPS:-25}"
 RTSP_QUEUE="${RTSP_QUEUE:-15}"
 RTSP_PORT="${RTSP_PORT:-554}"
 RTSP_PATH="${RTSP_PATH:-unicast}"
@@ -80,7 +80,9 @@ start()
   stop >/dev/null 2>&1
   sleep 1
   LOG=/tmp/rtsp.log
-  ARGS="-W $RTSP_WIDTH -H $RTSP_HEIGHT -Q $RTSP_QUEUE -b $RTSP_BITRATE -F $RTSP_FPS -P $RTSP_PORT -u $RTSP_PATH"
+  # SC2135 delivers at most 25 fps at 1080p: cap both ISP and encoder rates
+  [ "$RTSP_FPS" -gt 25 ] 2>/dev/null && RTSP_FPS=25
+  ARGS="-W $RTSP_WIDTH -H $RTSP_HEIGHT -Q $RTSP_QUEUE -b $RTSP_BITRATE -F $RTSP_FPS -i $RTSP_FPS -g $RTSP_FPS -P $RTSP_PORT -u $RTSP_PATH"
   if [ "$RTSP_AUDIO" = "1" ]; then
     ARGS="$ARGS -a"
   fi
@@ -93,7 +95,7 @@ start()
   BIN="/usr/bin/snx_rtsp_server_auth"
   [ ! -x "$BIN" ] && BIN="/usr/bin/snx_rtsp_server"
 
-  echo "Starting RTSP server ($RTSP_WIDTH x $RTSP_HEIGHT @ ${RTSP_BITRATE}kbps, port $RTSP_PORT)..."
+  echo "Starting RTSP server ($RTSP_WIDTH x $RTSP_HEIGHT @ ${RTSP_BITRATE}kbps, ${RTSP_FPS}fps, port $RTSP_PORT)..."
   LD_LIBRARY_PATH=/usr/lib:$LD_LIBRARY_PATH $BIN $AUTH_ARG $ARGS >$LOG 2>&1 &
   echo "$!" > "$PIDFILE"
   sleep 1

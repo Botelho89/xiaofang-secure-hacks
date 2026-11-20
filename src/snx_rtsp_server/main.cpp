@@ -317,8 +317,8 @@ int main(int argc, char** argv)
 	int width = 1280;
 	int height = 720;
 	int queueSize = 10;
-	int fps = 30;
-	int isp_fps = 30;
+	int fps = 25;
+	int isp_fps = 25;
 	int bitrate = 1024; //(Kbps)
 	int mjpeg_qp = 120;
 	int m2m_en = 1;

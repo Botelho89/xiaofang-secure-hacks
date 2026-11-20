@@ -510,7 +510,7 @@ int snx98600_video_open(snx_v4l2_video *video, void *cbarg)
 //	m2m->isp_fps = 30;
 //	m2m->codec_fps = 15;
 	if (m2m->isp_fps == 0)
-		m2m->isp_fps = 30;
+		m2m->isp_fps = 25;
 
 	if (m2m->codec_fps == 0)
 		m2m->codec_fps = 15;
