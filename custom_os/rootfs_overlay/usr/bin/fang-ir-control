@@ -1,11 +1,11 @@
 #!/bin/sh
 # ==============================================================================
-# fang-ir-control - Daemon Inteligente de Visão Noturna e Troca de Perfis ISP
+# fang-ir-control - Night vision daemon: LDR-driven IR-cut and ISP profile switching
 # ==============================================================================
 CONF_FILE="/etc/camera.conf"
 [ -f "$CONF_FILE" ] && . "$CONF_FILE"
 
-# Inicialização de GPIOs do IR-Cut e LEDs Infravermelhos
+# Initialize IR-cut filter and infrared LED GPIOs
 gpio_ms1 -n 2 -m 1 -v 1 2>/dev/null
 gpio_aud write 1 1 0 2>/dev/null
 gpio_aud write 0 2 1 2>/dev/null
@@ -14,10 +14,10 @@ gpio_aud write 1 0 0 2>/dev/null
 apply_day_profile()
 {
   [ -f "$CONF_FILE" ] && . "$CONF_FILE"
-  echo "[IR-Control] Aplicando Perfil Diurno (Luz detectada / Modo Dia)..."
-  # Filtro IR mecânico posicionado sobre o sensor (bloqueia infravermelho)
+  echo "[IR-Control] Applying day profile (light detected / day mode)..."
+  # Mechanical IR-cut filter over the sensor (blocks infrared)
   gpio_ms1 -n 2 -m 1 -v 1 2>/dev/null
-  # LEDs infravermelhos desligados
+  # Infrared LEDs off
   gpio_aud write 1 0 0 2>/dev/null
 
   printf "0x%x\n" "${DAY_SATURATION:-64}" > /proc/isp/filter/saturation 2>/dev/null
@@ -35,12 +35,12 @@ apply_day_profile()
 apply_night_profile()
 {
   [ -f "$CONF_FILE" ] && . "$CONF_FILE"
-  echo "[IR-Control] Aplicando Perfil Noturno (Infravermelho ativo / Modo Noite)..."
-  # Saturação zerada (modo P&B para evitar aberração cromática no IR)
+  echo "[IR-Control] Applying night profile (infrared active / night mode)..."
+  # Zero saturation (monochrome avoids chromatic aberration under IR)
   echo "0x0" > /proc/isp/filter/saturation 2>/dev/null
-  # LEDs infravermelhos ligados
+  # Infrared LEDs on
   gpio_aud write 1 0 1 2>/dev/null
-  # Filtro IR mecânico removido (permite passagem da luz infravermelha)
+  # Mechanical IR-cut filter retracted (lets infrared light through)
   gpio_ms1 -n 2 -m 1 -v 0 2>/dev/null
 
   printf "0x%x\n" "${NIGHT_BRIGHTNESS:-80}" > /proc/isp/filter/brightness 2>/dev/null
@@ -56,7 +56,7 @@ apply_night_profile()
 
 sleep 1
 
-# Estado inicial
+# Initial state
 CURRENT_STATE=""
 DEBOUNCE_COUNT=0
 TARGET_STATE=""
@@ -81,7 +81,7 @@ do
     continue
   fi
 
-  # Modo automático (IR_MODE=auto)
+  # Automatic mode (IR_MODE=auto)
   LDR="$(gpio_aud read 2 2>/dev/null)"
   if [ -z "$LDR" ]; then
     sleep 2
@@ -102,7 +102,7 @@ do
   if [ "$LDR" != "$CURRENT_STATE" ]; then
     if [ "$LDR" = "$TARGET_STATE" ]; then
       DEBOUNCE_COUNT=$((DEBOUNCE_COUNT + 1))
-      # Exige 2 leituras consecutivas consistentes (4 segundos) para trocar de modo
+      # Require 2 consecutive consistent readings (4 seconds) before switching
       if [ $DEBOUNCE_COUNT -ge 2 ]; then
         CURRENT_STATE="$LDR"
         DEBOUNCE_COUNT=0

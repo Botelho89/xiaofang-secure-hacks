@@ -104,7 +104,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         clean_osd="$(printf '%s' "$F_osd_txt" | sed 's/[^a-zA-Z0-9 _.-]//g')"
         [ -n "$clean_osd" ] && ISP_OSD_TXT="$clean_osd"
 
-        # Perfil Diurno
+        # Day profile
         val="$(printf '%s' "$F_day_brightness" | sed 's/[^0-9]//g')"
         [ -n "$val" ] && DAY_BRIGHTNESS="$val"
         val="$(printf '%s' "$F_day_contrast" | sed 's/[^0-9]//g')"
@@ -122,7 +122,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         val="$(printf '%s' "$F_day_drc" | sed 's/[^0-9]//g')"
         [ -n "$val" ] && DAY_DRC="$val"
 
-        # Perfil Noturno
+        # Night profile
         val="$(printf '%s' "$F_night_brightness" | sed 's/[^0-9]//g')"
         [ -n "$val" ] && NIGHT_BRIGHTNESS="$val"
         val="$(printf '%s' "$F_night_contrast" | sed 's/[^0-9]//g')"
