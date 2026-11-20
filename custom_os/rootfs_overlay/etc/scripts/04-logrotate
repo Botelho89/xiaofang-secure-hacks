@@ -1,0 +1,121 @@
+#!/bin/sh
+# ==============================================================================
+# 04-logrotate - Lightweight RAM Log Rotation Daemon (Sonix SN98600)
+# ==============================================================================
+# Prevents log files in /tmp (tmpfs RAM), /var/log, and /media/mmcblk0p1 from
+# growing indefinitely during 24/7 operation.
+# Uses copytruncate (: > file) compatible with O_APPEND (>>) file descriptors
+# so active daemons (e.g. snx_rtsp_server_auth) continue logging seamlessly
+# without restarts or sparse zero-byte holes.
+# ==============================================================================
+
+PIDFILE="/var/run/logrotate.pid"
+MAX_SIZE_BYTES="${LOG_MAX_SIZE:-131072}"   # 128 KB max per active log file
+CHECK_INTERVAL="${LOG_INTERVAL:-60}"       # Check every 60 seconds
+
+get_file_size() {
+  ls -ln "$1" 2>/dev/null | awk '{print $5}'
+}
+
+rotate_file() {
+  local f="$1"
+  local max_sz="${2:-$MAX_SIZE_BYTES}"
+  [ ! -f "$f" ] || [ -L "$f" ] && return 0
+
+  local sz="$(get_file_size "$f")"
+  [ -z "$sz" ] && return 0
+
+  if [ "$sz" -ge "$max_sz" ] 2>/dev/null; then
+    cp -f "$f" "${f}.1" 2>/dev/null || true
+    : > "$f" 2>/dev/null || true
+    logger -t "logrotate" "Rotated $f (${sz} bytes -> ${f}.1, truncated active log)" 2>/dev/null || true
+  fi
+}
+
+rotate_all_once() {
+  # 1. Rotate all .log files in /tmp (rtsp.log, wifi_switch.log, hacks.log, etc.)
+  for f in /tmp/*.log /tmp/log/*.log /tmp/log/messages /var/log/*.log /var/log/messages; do
+    [ -f "$f" ] && rotate_file "$f" "$MAX_SIZE_BYTES"
+  done
+
+  # 2. Also check outer (stock) rootfs via /proc/1/root. The stock syslogd
+  #    writes kerndebug, kernerr, userdebug, usererr and messages there.
+  #    Skip *.1 backups: a copy of a full log is itself at the size limit.
+  for f in /proc/1/root/tmp/*.log /proc/1/root/var/log/*; do
+    case "$f" in *.1) continue ;; esac
+    [ -f "$f" ] && rotate_file "$f" "$MAX_SIZE_BYTES"
+  done
+
+  # 3. Protect FAT32 boot log if mounted
+  if [ -f "/media/mmcblk0p1/custom_boot.log" ]; then
+    rotate_file "/media/mmcblk0p1/custom_boot.log" "$MAX_SIZE_BYTES"
+  fi
+
+  # 4. Prune expired web session tokens older than 24 hours (1440 mins)
+  if [ -d "/tmp/run/fang_sessions" ]; then
+    find /tmp/run/fang_sessions -type f -mmin +1440 -exec rm -f {} + 2>/dev/null || true
+  fi
+}
+
+monitor_loop() {
+  while true; do
+    rotate_all_once
+    sleep "$CHECK_INTERVAL"
+  done
+}
+
+status() {
+  local pid="$(cat "$PIDFILE" 2>/dev/null)"
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+    echo "PID: $pid (Max log size: $((MAX_SIZE_BYTES / 1024)) KB, interval: ${CHECK_INTERVAL}s)"
+    return 0
+  fi
+  echo "Stopped"
+  return 1
+}
+
+start() {
+  if status >/dev/null 2>&1; then
+    echo "[-] Logrotate daemon is already running."
+    return 0
+  fi
+  echo "Starting logrotate daemon (max $((MAX_SIZE_BYTES / 1024)) KB per log)..."
+  rotate_all_once
+  monitor_loop </dev/null >/dev/null 2>&1 &
+  echo "$!" > "$PIDFILE"
+}
+
+stop() {
+  local pid="$(cat "$PIDFILE" 2>/dev/null)"
+  if [ -n "$pid" ]; then
+    kill "$pid" 2>/dev/null || true
+    rm -f "$PIDFILE"
+  fi
+}
+
+case "$1" in
+  start)
+    start
+    ;;
+  stop)
+    stop
+    ;;
+  restart)
+    stop
+    sleep 1
+    start
+    ;;
+  rotate)
+    rotate_all_once
+    ;;
+  status)
+    status
+    ;;
+  *)
+    if status >/dev/null 2>&1; then
+      status
+    else
+      start
+    fi
+    ;;
+esac

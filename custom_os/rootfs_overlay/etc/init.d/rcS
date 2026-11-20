@@ -145,6 +145,12 @@ if [ -x /etc/scripts/03-button-daemon ]; then
     /etc/scripts/03-button-daemon start
 fi
 
+# 5.2 Start Automatic Log Rotation Daemon (caps all logs in /tmp at 128 KB)
+if [ -x /etc/scripts/04-logrotate ]; then
+    echo "[+] Starting automatic log rotation daemon..."
+    /etc/scripts/04-logrotate start
+fi
+
 # 6. Start NTP Time Synchronization (Immediate clock adjustment)
 echo "[+] Synchronizing clock via NTP..."
 if [ -x /etc/scripts/02-ntpd ]; then

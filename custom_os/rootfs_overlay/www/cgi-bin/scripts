@@ -52,6 +52,8 @@ desc_for_script()
     00-stop-cloud)  echo "Terminates proprietary Xiaomi cloud daemons and unloads watchdog" ;;
     01-network)     echo "Manages Wi-Fi networking (wpa_supplicant / DHCP / Access Point)" ;;
     02-ntpd)        echo "Automatic date and time synchronization via NTP protocol" ;;
+    03-button-daemon) echo "SETUP button monitor (toggles Wi-Fi client / Access Point mode)" ;;
+    04-logrotate)   echo "Caps RAM log files (RTSP, syslog, boot log) and prunes expired web sessions" ;;
     10-telnetd)     echo "Legacy Telnet server (Port 2323 — Keep disabled for security)" ;;
     11-dropbear)    echo "Secure SSH / SCP daemon (Port 22 — Administrative shell access)" ;;
     12-ftpd)        echo "Unauthenticated FTP daemon (Port 21 — High security risk)" ;;

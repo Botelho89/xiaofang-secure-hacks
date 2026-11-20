@@ -96,7 +96,9 @@ start()
   [ ! -x "$BIN" ] && BIN="/usr/bin/snx_rtsp_server"
 
   echo "Starting RTSP server ($RTSP_WIDTH x $RTSP_HEIGHT @ ${RTSP_BITRATE}kbps, ${RTSP_FPS}fps, port $RTSP_PORT)..."
-  LD_LIBRARY_PATH=/usr/lib:$LD_LIBRARY_PATH $BIN $AUTH_ARG $ARGS >$LOG 2>&1 &
+  [ -s "$LOG" ] && cp -f "$LOG" "${LOG}.1" 2>/dev/null || true
+  : > "$LOG"
+  LD_LIBRARY_PATH=/usr/lib:$LD_LIBRARY_PATH $BIN $AUTH_ARG $ARGS >>"$LOG" 2>&1 &
   echo "$!" > "$PIDFILE"
   sleep 1
   apply_isp

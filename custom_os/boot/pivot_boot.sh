@@ -6,6 +6,11 @@
 NEW_ROOT="/media/mmcblk0p2"
 LOG_FILE="/media/mmcblk0p1/custom_boot.log"
 
+# Rotate previous boot log (keep 1 backup on FAT32)
+if [ -s "$LOG_FILE" ]; then
+    cp -f "$LOG_FILE" "${LOG_FILE}.1" 2>/dev/null || true
+fi
+
 echo "==========================================================" > "$LOG_FILE"
 echo " [XiaoFang Secure OS] Starting transition to Custom OS..." >> "$LOG_FILE"
 echo " Date: $(date)" >> "$LOG_FILE"
