@@ -338,6 +338,7 @@ cameras:
 * **[Factory Recovery & Getting Started Guide (docs/GETTING_STARTED_FROM_SCRATCH.md)](docs/GETTING_STARTED_FROM_SCRATCH.md):** Step-by-step instructions for bare-metal setup and unbricking.
 * **[Optical Pipeline Optimization & Night Vision Study (docs/IMAGE_QUALITY_AND_NIGHT_VISION_STUDY.md)](docs/IMAGE_QUALITY_AND_NIGHT_VISION_STUDY.md):** Register-level analysis of the Sonix hardware ISP, DRC, and dual day/night profiles.
 * **[Audio Calibration, DSP Filter & Architecture Study (docs/AUDIO_CALIBRATION_AND_QUALITY_STUDY.md)](docs/AUDIO_CALIBRATION_AND_QUALITY_STUDY.md):** Spectral FFT analysis, 4th-order Butterworth filter design, and ALSA driver tuning.
+* **[Project Status, Verification Baseline & Future Roadmap (docs/PROJECT_STATUS_AND_ROADMAP.md)](docs/PROJECT_STATUS_AND_ROADMAP.md):** Current operational snapshot, 46/46 HIL qualification baseline, and prioritized backlog for future work.
 * **[RTSP Server Compilation Instructions (src/snx_rtsp_server/BUILD_INSTRUCTIONS.md)](src/snx_rtsp_server/BUILD_INSTRUCTIONS.md):** Cross-compiling the C++ codebase with the Bootlin ARMv5 uClibc toolchain.
 
 ---
