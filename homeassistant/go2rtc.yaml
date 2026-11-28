@@ -1,13 +1,15 @@
 # Configuration for the go2rtc Add-on or WebRTC Camera in Home Assistant
 # Provides instantaneous, ultra-low-latency real-time video streaming via WebRTC / MSE / HLS
+#
+# RTSP authentication is ON by default (user "admin", password "ismart12").
+# Replace the password with the one you set on the camera's "Camera & RTSP" page.
 
 streams:
   xiaofang:
-    # Option 1: Unauthenticated stream (initial default)
-    - "rtsp://<CAMERA_IP>:554/unicast#backchannel=0#transport=tcp"
+    - "rtsp://admin:ismart12@<CAMERA_IP>:554/unicast#backchannel=0#transport=tcp"
 
-    # Option 2: Authenticated stream (when enabled in Camera & RTSP tab)
-    # - "rtsp://admin:your_password@<CAMERA_IP>:554/unicast#backchannel=0#transport=tcp"
+    # Only if you disabled RTSP authentication on the camera:
+    # - "rtsp://<CAMERA_IP>:554/unicast#backchannel=0#transport=tcp"
 
     # Transcoding audio to AAC for legacy browser compatibility (if required):
-    # - "exec:ffmpeg -rtsp_transport tcp -i rtsp://<CAMERA_IP>:554/unicast -c:v copy -c:a aac -f rtsp {output}"
+    # - "exec:ffmpeg -rtsp_transport tcp -i rtsp://admin:ismart12@<CAMERA_IP>:554/unicast -c:v copy -c:a aac -f rtsp {output}"

@@ -72,6 +72,11 @@ network={
 EOF
         fi
         chmod 600 "$NEW_ROOT/etc/wpa_supplicant.conf"
+        # wifi.txt is a one-shot provisioning file: remove it once applied so
+        # the plaintext password does not linger on FAT32 and later changes
+        # made in the web console are not overwritten on the next boot.
+        rm -f /media/mmcblk0p1/wifi.txt
+        echo "[+] wifi.txt applied and removed from the FAT32 partition." >> "$LOG_FILE"
     fi
 elif [ -f "/media/mmcblk0p1/wpa_supplicant.conf" ] && ! grep -qE "YOUR_WIFI_SSID|SUA_REDE_WIFI" "/media/mmcblk0p1/wpa_supplicant.conf" 2>/dev/null; then
     echo "[+] Applying FAT32 Wi-Fi configuration (wpa_supplicant.conf)..." >> "$LOG_FILE"

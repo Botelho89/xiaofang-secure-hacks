@@ -10,23 +10,55 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BOOT_SRC="$SCRIPT_DIR/custom_os/boot"
 OVERLAY_SRC="$SCRIPT_DIR/custom_os/rootfs_overlay"
 
+RECOVERY_IMG="$SCRIPT_DIR/stock_firmware/downgrade_recovery/FIRMWARE_660R.bin"
+
+usage() {
+  echo "Usage:"
+  echo "  sudo $0 /dev/sdX              Install XiaoFang Secure OS on the card"
+  echo "  sudo $0 --recovery /dev/sdX   Make a stock-firmware downgrade card"
+  echo "                                (FAT32 + FIRMWARE_660R.bin, version 3.0.3.56)"
+  echo ""
+  echo "Example: sudo $0 /dev/sdb   (or /dev/mmcblk0)"
+}
+
+MODE="install"
+if [ "${1:-}" = "--recovery" ]; then
+  MODE="recovery"
+  shift
+elif [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
+  usage
+  exit 0
+fi
+
 if [ "$(id -u)" -ne 0 ]; then
   echo "[-] This script must be executed as root (sudo)."
-  echo "    Usage: sudo $0 /dev/sdX"
+  usage
   exit 1
 fi
 
-TARGET_DEV="$1"
+# Host tools required to partition and format the card
+MISSING=""
+for tool in lsblk findmnt wipefs parted partprobe mkfs.vfat mkfs.ext2; do
+  command -v "$tool" >/dev/null 2>&1 || MISSING="$MISSING $tool"
+done
+if [ -n "$MISSING" ]; then
+  echo "[-] Missing host tools:$MISSING"
+  echo "    Debian/Ubuntu: sudo apt install parted dosfstools e2fsprogs util-linux"
+  echo "    Fedora:        sudo dnf install parted dosfstools e2fsprogs util-linux"
+  echo "    Arch:          sudo pacman -S parted dosfstools e2fsprogs util-linux"
+  exit 1
+fi
+
+TARGET_DEV="${1:-}"
 
 if [ -z "$TARGET_DEV" ]; then
   echo "=================================================================="
   echo "       XiaoFang SD Card Provisioner (Sonix SN98600)"
   echo "=================================================================="
-  echo "Detected block devices on host:"
-  lsblk -d -o NAME,SIZE,MODEL,TRAN,TYPE | grep -E "disk|NAME"
+  echo "Disks on this computer (insert the card and look for it; RM=1 means removable):"
+  lsblk -d -o NAME,SIZE,MODEL,TRAN,RM,TYPE | grep -E "disk|NAME"
   echo "------------------------------------------------------------------"
-  echo "Usage: sudo $0 <target_block_device>"
-  echo "Example: sudo $0 /dev/sdb   (or /dev/mmcblk0)"
+  usage
   exit 1
 fi
 
@@ -35,11 +67,30 @@ if [ ! -b "$TARGET_DEV" ]; then
   exit 1
 fi
 
-# Protection against accidental selection of root system device
-ROOT_DEV="$(findmnt -n -o SOURCE / 2>/dev/null | sed 's/[0-9p].*//')"
-if [ -n "$ROOT_DEV" ] && [[ "$TARGET_DEV" == *"$ROOT_DEV"* ]]; then
-  echo "[-] CRITICAL: '$TARGET_DEV' matches your host root filesystem device!"
-  echo "    Aborting immediately to prevent host data loss."
+# Must be a whole disk (/dev/sdb), not a partition (/dev/sdb1)
+if [ "$(lsblk -dno TYPE "$TARGET_DEV" 2>/dev/null)" != "disk" ]; then
+  echo "[-] Error: '$TARGET_DEV' is not a whole disk."
+  echo "    Pass the disk itself (e.g. /dev/sdb or /dev/mmcblk0), not a partition."
+  exit 1
+fi
+
+# Protection against wiping a disk this computer is running from
+TARGET_NAME="$(basename "$(readlink -f "$TARGET_DEV")")"
+for mp in / /boot /boot/efi /home /usr /var; do
+  # btrfs reports "/dev/sda2[/@]": strip the subvolume suffix
+  src="$(findmnt -n -o SOURCE "$mp" 2>/dev/null | sed 's/\[.*\]$//')"
+  [ -b "$src" ] || continue
+  for disk in $(lsblk -nrso NAME,TYPE "$src" 2>/dev/null | awk '$2 == "disk" {print $1}'); do
+    if [ "$disk" = "$TARGET_NAME" ]; then
+      echo "[-] CRITICAL: '$TARGET_DEV' holds this computer's '$mp' filesystem!"
+      echo "    Aborting immediately to prevent host data loss."
+      exit 1
+    fi
+  done
+done
+
+if [ "$MODE" = "recovery" ] && [ ! -f "$RECOVERY_IMG" ]; then
+  echo "[-] Error: recovery image not found at $RECOVERY_IMG"
   exit 1
 fi
 
@@ -47,7 +98,7 @@ echo "=================================================================="
 echo "                   WARNING - DATA DESTRUCTION                     "
 echo "=================================================================="
 echo "Target device selected: $TARGET_DEV"
-lsblk "$TARGET_DEV"
+lsblk -o NAME,SIZE,MODEL,FSTYPE,LABEL,MOUNTPOINT "$TARGET_DEV"
 echo "------------------------------------------------------------------"
 read -p "All data on $TARGET_DEV will be PERMANENTLY ERASED. Continue? (type 'yes'): " CONFIRM
 if [ "$CONFIRM" != "yes" ]; then
@@ -55,14 +106,75 @@ if [ "$CONFIRM" != "yes" ]; then
   exit 0
 fi
 
+unmount_target() {
+  echo "[+] Unmounting active partitions on $TARGET_DEV..."
+  for part in $(lsblk -ln -o PATH "$TARGET_DEV" | tail -n +2); do
+    umount "$part" 2>/dev/null || true
+  done
+}
+
+# Partition naming scheme (/dev/sdb1 vs /dev/mmcblk0p1)
+part_name() {
+  if [[ "$TARGET_DEV" =~ [0-9]$ ]]; then
+    echo "${TARGET_DEV}p$1"
+  else
+    echo "${TARGET_DEV}$1"
+  fi
+}
+
+# ------------------------------------------------------------------------------
+# Recovery mode: one FAT32 partition holding the stock 3.0.3.56 image
+# ------------------------------------------------------------------------------
+if [ "$MODE" = "recovery" ]; then
+  unmount_target
+  echo "[+] Creating a single FAT32 partition..."
+  wipefs -a "$TARGET_DEV" >/dev/null 2>&1 || dd if=/dev/zero of="$TARGET_DEV" bs=1M count=10 status=none
+  parted -s "$TARGET_DEV" mklabel msdos
+  parted -s "$TARGET_DEV" mkpart primary fat32 1MiB 100%
+  parted -s "$TARGET_DEV" set 1 lba on
+  sleep 2
+  partprobe "$TARGET_DEV" 2>/dev/null || true
+  sleep 1
+  R_DEV="$(part_name 1)"
+  if [ ! -b "$R_DEV" ]; then
+    echo "[-] Error: partition $R_DEV was not created properly."
+    exit 1
+  fi
+  mkfs.vfat -F 32 -n "FANG_RECOV" "$R_DEV" >/dev/null
+  MNT_R="$(mktemp -d /tmp/fang_recovery.XXXXXX)"
+  mount "$R_DEV" "$MNT_R"
+  echo "[+] Copying FIRMWARE_660R.bin to the card..."
+  cp "$RECOVERY_IMG" "$MNT_R/FIRMWARE_660R.bin"
+  sync
+  if ! cmp -s "$RECOVERY_IMG" "$MNT_R/FIRMWARE_660R.bin"; then
+    umount "$MNT_R"; rmdir "$MNT_R"
+    echo "[-] Error: the copy on the card does not match the original. Try another card."
+    exit 1
+  fi
+  umount "$MNT_R"
+  rmdir "$MNT_R"
+  echo "=================================================================="
+  echo "     [SUCCESS] Downgrade card ready (stock firmware 3.0.3.56)     "
+  echo "=================================================================="
+  echo "1. Unplug the camera and insert this card."
+  echo "2. Hold the SETUP button (paperclip) and plug the power back in."
+  echo "3. Keep holding ~15 s until the LED is solid yellow/orange, then release."
+  echo "4. Wait 2-3 minutes. Do NOT unplug the camera while it flashes."
+  echo "5. When it has rebooted, unplug it and run this script again WITHOUT"
+  echo "   --recovery to install XiaoFang Secure OS on the same card:"
+  echo "       sudo $0 $TARGET_DEV"
+  echo "=================================================================="
+  exit 0
+fi
+
 echo ""
 echo "=================================================================="
 echo "          WI-FI NETWORK CONFIGURATION (OPTIONAL)                  "
 echo "=================================================================="
-echo "If the camera was previously paired in the Mi Home mobile app,"
-echo "it will automatically inherit Wi-Fi configuration from SPI NOR."
-echo "Alternatively, provide SSID and password now to pre-configure"
-echo "direct router connectivity onto the SD card."
+echo "Enter your Wi-Fi now so the camera joins your network on first boot."
+echo "The camera only supports 2.4 GHz networks with WPA/WPA2-PSK (no 5 GHz,"
+echo "no WPA3-only). If you skip this, the camera reuses the Wi-Fi saved by"
+echo "the Mi Home app, or opens its own 'XiaoFang-XXXX' setup hotspot."
 echo "------------------------------------------------------------------"
 read -p "Pre-configure Wi-Fi network now on the SD card? (y/N): " CFG_WIFI
 CFG_WIFI="${CFG_WIFI:-N}"
@@ -81,10 +193,7 @@ if [ "$CFG_WIFI" = "y" ] || [ "$CFG_WIFI" = "Y" ] || [ "$CFG_WIFI" = "yes" ] || 
   fi
 fi
 
-echo "[+] Unmounting active partitions on $TARGET_DEV..."
-for part in $(lsblk -ln -o PATH "$TARGET_DEV" | tail -n +2); do
-  umount "$part" 2>/dev/null || true
-done
+unmount_target
 
 echo "[+] Wiping existing partition tables..."
 wipefs -a "$TARGET_DEV" 2>/dev/null || dd if=/dev/zero of="$TARGET_DEV" bs=1M count=10 status=none
@@ -101,14 +210,8 @@ sleep 2
 partprobe "$TARGET_DEV" 2>/dev/null || true
 sleep 1
 
-# Detect partition naming scheme (/dev/sdb1 vs /dev/mmcblk0p1)
-if [[ "$TARGET_DEV" =~ [0-9]$ ]]; then
-  P1_DEV="${TARGET_DEV}p1"
-  P2_DEV="${TARGET_DEV}p2"
-else
-  P1_DEV="${TARGET_DEV}1"
-  P2_DEV="${TARGET_DEV}2"
-fi
+P1_DEV="$(part_name 1)"
+P2_DEV="$(part_name 2)"
 
 if [ ! -b "$P1_DEV" ] || [ ! -b "$P2_DEV" ]; then
   echo "[-] Error: Partitions $P1_DEV or $P2_DEV were not created properly."
@@ -144,15 +247,6 @@ if [ -d "$BOOT_SRC" ]; then
   [ -f "$BOOT_SRC/wifi.txt.example" ] && cp "$BOOT_SRC/wifi.txt.example" "$MNT_P1"/
 fi
 touch "$MNT_P1/ENABLE_CUSTOM_BOOT" "$MNT_P1/ENABLE_TEST_BOOT"
-
-# If Wi-Fi credentials were provided interactively, write wifi.txt to FAT32
-if [ -n "$WIFI_SSID" ]; then
-  echo "[+] Storing supplied Wi-Fi credentials on FAT32 partition..."
-  cat << EOF > "$MNT_P1/wifi.txt"
-ssid=${WIFI_SSID}
-password=${WIFI_PASS}
-EOF
-fi
 
 echo "[+] Installing pivot execution script (pivot_boot.sh) on Partition 2..."
 if [ -f "$BOOT_SRC/pivot_boot.sh" ]; then
@@ -223,19 +317,25 @@ sync
 echo "=================================================================="
 echo "          [SUCCESS] MicroSD card provisioned successfully!        "
 echo "=================================================================="
-echo "Booting Instructions:"
-echo "1. Insert the microSD card into Xiaomi XiaoFang and power on (5V/1A)."
-echo "2. Network Connectivity:"
+echo "Next steps:"
+echo "1. Insert the card into the camera (stock firmware <= 3.0.3.56) and"
+echo "   power it on with a good 5V/1A supply. Boot takes about 1 minute."
+echo "2. Status LED: blinking orange = joining Wi-Fi, solid orange = online,"
+echo "   solid blue = setup hotspot 'XiaoFang-XXXX' (open http://192.168.4.1/)."
 if [ -n "$WIFI_SSID" ]; then
-  echo "   -> Camera will automatically associate to '$WIFI_SSID' via DHCP."
+  echo "   The camera will join '$WIFI_SSID' and get its IP from your router (DHCP)."
 else
-  echo "   -> If previously paired: inherits Wi-Fi from internal SPI NOR."
-  echo "   -> If unconfigured: launches 'XiaoFang-XXXX' AP at 192.168.4.1"
-  echo "      for direct web browser onboarding."
-  echo "   -> If router association is slow: retries DHCP persistently in background"
-  echo "      (hold SETUP button for 3s to switch to AP mode on demand)."
-  echo "   -> To configure offline on Windows/Mac: edit 'wifi.txt' on FAT32"
-  echo "      with ssid=... and password=..."
+  echo "   No Wi-Fi given: the camera reuses the Mi Home Wi-Fi if it has one,"
+  echo "   otherwise it opens the setup hotspot. You can also create wifi.txt"
+  echo "   on the FANG_BOOT partition (see wifi.txt.example) from any computer."
 fi
-echo "3. Web management available at port 80; RTSP stream at port 554."
+echo "   Holding SETUP for 3 s toggles between your Wi-Fi and the hotspot."
+echo "3. Find the camera's IP in your router's client list, then open"
+echo "   http://<CAMERA_IP>/  (user: admin, password: ismart12)"
+echo "   and CHANGE THE PASSWORD on the Security page right away."
+echo "4. Stream: rtsp://admin:ismart12@<CAMERA_IP>:554/unicast"
+echo "   (change the RTSP password on the Camera page)."
+echo ""
+echo "Nothing happening? Read custom_boot.log on the FANG_BOOT partition."
+echo "Full guide: docs/user/INSTALL.md"
 echo "=================================================================="

@@ -1,13 +1,15 @@
 # Xiaomi XiaoFang configuration for Home Assistant
 # Add this block to your configuration.yaml if using the Generic Camera integration
+#
+# RTSP authentication is ON by default (user "admin", password "ismart12").
+# Replace the password with the one you set on the camera's "Camera & RTSP" page.
 
 camera:
   - platform: generic
     name: "XiaoFang Camera"
-    # If the RTSP stream is unauthenticated:
     still_image_url: ""
-    stream_source: "rtsp://<CAMERA_IP>:554/unicast"
-    # If RTSP authentication is enabled in the Web panel (Camera & RTSP tab):
-    # stream_source: "rtsp://admin:your_password@<CAMERA_IP>:554/unicast"
+    stream_source: "rtsp://admin:ismart12@<CAMERA_IP>:554/unicast"
+    # Only if you disabled RTSP authentication on the camera:
+    # stream_source: "rtsp://<CAMERA_IP>:554/unicast"
     rtsp_transport: tcp
     verify_ssl: false
