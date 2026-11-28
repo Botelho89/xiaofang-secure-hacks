@@ -17,9 +17,12 @@ The single list of everything that is known to be broken, unfinished or not yet 
 | :--- | :-: | :--- | :--- |
 | [BUG-001](#bug-001) | P0 | Vendor cloud app and watchdog are not neutralized on factory-stock firmware | Open: fix designed, needs a factory-stock unit |
 | [ANL-001](#anl-001) | P0 | Factory-stock boot order and watchdog behavior | Open |
+| [BUG-011](#bug-011) | P1 | After a warm `reboot -f`, Wi-Fi may be missing and the camera never recovers | Open: found in the 2026-11-28 incident |
+| [ANL-006](#anl-006) | P1 | Why does the RTL8188EUS disappear after a warm reboot? | Open |
+| [BUG-012](#bug-012) | P1 | With 3 simultaneous RTSP clients, some clients hang and timestamps jump | Open: reproduced 2026-11-28 |
+| [TASK-012](#task-012) | P1 | Persist boot diagnostics (USB/Wi-Fi kernel messages) to the FAT32 partition | Open |
 | [TASK-001](#task-001) | P0 | Validate `prepare_sdcard.sh` on a real card (install and `--recovery`) | Open |
 | [ANL-002](#anl-002) | P1 | Which stock services listen on a factory-stock unit (Telnet, boa, FTP)? | Open |
-| [TASK-002](#task-002) | P1 | Deploy the one-shot `wifi.txt` change to the dev unit and rerun HIL | Open |
 | [TASK-003](#task-003) | P1 | Push local commits to `origin/master` | Open |
 | [TASK-004](#task-004) | P1 | Rotate default passwords on the dev unit | Open |
 | [ANL-003](#anl-003) | P2 | Which partitions does the `FIRMWARE_660R.bin` downgrade rewrite? | Open |
@@ -32,7 +35,7 @@ The single list of everything that is known to be broken, unfinished or not yet 
 | [TASK-006](#task-006) | P2 | Send hostname in DHCP requests | Open |
 | [TASK-007](#task-007) | P2 | Prebuilt card image for Windows/macOS users | Open |
 | [BUG-003](#bug-003) | P3 | `libsnx_rc` "Can find folder rc->rc_folder" message on FPS change | Open |
-| [BUG-005](#bug-005) | P3 | Plain `reboot` hangs; only `reboot -f` works | Open (workaround in place) |
+| [BUG-005](#bug-005) | P2 | Plain `reboot` hangs; `reboot -f` is unreliable too (see BUG-011) | Open (workaround in place) |
 | [TASK-008](#task-008) | P3 | Token or HTTP Basic auth option for `snapshot.cgi` | Open |
 | [TASK-009](#task-009) | P3 | Single C supervisor daemon instead of shell polling loops | Open |
 | [TASK-010](#task-010) | P3 | Monitor `snx_vb2` DMA fragmentation on long uptimes | Open |
@@ -66,6 +69,41 @@ Questions to answer on a factory-stock unit, with a serial console or `custom_bo
 * Does `snx_wdt` start counting on `modprobe`, or only when `/dev/watchdog` is opened? What is its timeout, and does killing `iSC3S` without unloading it reboot the camera?
 * Does `iSC3S` respawn, or reconfigure `wlan0` or play voice prompts before it can be killed?
 
+<a id="bug-011"></a>
+### BUG-011: After a warm `reboot -f`, Wi-Fi may be missing and the camera never recovers
+
+* **Found:** 2026-11-28, [incident](JOURNAL.md#2026-11-28-incident-remote-reboot-left-the-camera-offline-until-a-power-cycle).
+* **Problem:** After `sync && reboot -f`, `01-network` found no `wlan0` (`No such device`). It started `udhcpc` in the background anyway and never retried the interface, so the camera stayed offline until someone power-cycled it. The web console's **Reboot Camera** button uses the same `reboot -f`, so users can hit this too.
+* **Proposed fix (needs embedded-reviewer GO):** in `01-network`, wait for `wlan0` to appear (bounded). If it is missing, unload and reload `8188eu.ko` once and wait again. If it is still missing, log it clearly to `custom_boot.log` and turn on a distinct LED pattern so the user knows to power-cycle. Whether a hardware reset through `snx_wdt` could replace the power cycle depends on ANL-006.
+* **Done when:** 10 consecutive remote reboots each come back on the network with no power cycle, or come back with a clear LED signal when they can't.
+* **Until then:** don't reboot the camera remotely unless someone is next to it.
+
+<a id="anl-006"></a>
+### ANL-006: Why does the RTL8188EUS disappear after a warm reboot?
+
+Questions:
+
+* Does `reboot -f` leave the USB Wi-Fi chip powered and in a state that fails enumeration?
+* Does the stock firmware toggle a GPIO that powers or resets the Wi-Fi module?
+* Does a watchdog reset (`snx_wdt`) behave like a cold boot?
+
+Collect `dmesg` from a failed boot, which TASK-012 makes possible. On a good cold boot (2026-11-28), `8188eu` loads from the stock `rcS` (`modprobe 8188eu`) before our chroot starts.
+
+<a id="bug-012"></a>
+### BUG-012: With 3 simultaneous RTSP clients, some clients hang and timestamps jump
+
+* **Found:** 2026-11-28. HIL went from 46/46 to 44/46 ("Multi-Client RTSP Concurrency" and, as a consequence, "Abandoned RTSP Session Reclamation").
+* **Reproduction (read-only, from a PC):** one `ffmpeg -rtsp_transport tcp -i rtsp://…/unicast -t 10 -f null -` finishes in 10.7 s. Starting three at once, one finishes in 10.6 s and the other two never finish; even `timeout 40` (SIGTERM) didn't stop them. ffmpeg reports `non monotonically increasing dts` on video (stream 0) and audio (stream 1).
+* **What still works:** after the hung clients were killed, the server went back to its idle state (8 fds, 0 connections) through the 65 s reclamation. The camera stayed healthy (12.6 MB free).
+* **Suspects:** clients joining a running `StreamReplicator` get timestamps that are not monotonic, or don't get an SPS/PPS + IDR to start from. Night mode (lower AE frame rate) is a possible factor: the earlier 46/46 run may have been in day mode.
+* **Test tooling:** the HIL message for this test is a fixed string ("3/3 … sustained") even on failure. Make it report which clients failed and how long they took. Also use `timeout -k`, because ffmpeg ignored SIGTERM.
+* **Done when:** 3 clients × 10 s pass 10 times in a row, in both day and night modes.
+
+<a id="task-012"></a>
+### TASK-012: Persist boot diagnostics to the FAT32 partition
+
+Logs live in RAM, so the failed boot's `dmesg` was lost. At the end of `rcS`, and again about 60 s later, append to a small file on `p1` (`boot_diag.log`, capped at a few KB): the USB and Wi-Fi lines from `dmesg`, `ifconfig -a`, `lsmod`, and the uptime. This is a boot-chain change, so it needs a reviewer pass.
+
 <a id="task-001"></a>
 ### TASK-001: Validate `prepare_sdcard.sh` on a real card
 
@@ -79,11 +117,6 @@ The 2026-11-28 rewrite (dependency check, whole-disk check, host-disk guard that
 ### ANL-002: Stock services on a factory-stock unit
 
 On the dev unit, ports 21, 23 and 2323 are closed. On a factory unit, the stock firmware may run Telnet (root / `ismart12`), FTP and the `boa` web server. Find out what listens, and whether a stock `boa` started by `iSC3S` can win port 80 before our `httpd` does. Feeds into BUG-001.
-
-<a id="task-002"></a>
-### TASK-002: Deploy the one-shot `wifi.txt` change
-
-`custom_os/boot/pivot_boot.sh` now deletes `wifi.txt` after applying it (2026-11-28). Copy it to `/media/mmcblk0p2/pivot_boot.sh` on the dev unit, reboot, and rerun `make hil_test` to restore MD5 parity with the repository.
 
 <a id="task-003"></a>
 ### TASK-003: Push local commits
@@ -156,7 +189,7 @@ The vendor rate-control library prints `Can find folder rc->rc_folder, default f
 <a id="bug-005"></a>
 ### BUG-005: Plain `reboot` hangs
 
-`reboot` waits on kernel modules inside the chroot and never completes. The web console and the docs use `sync && reboot -f`. The root cause has not been analyzed.
+`reboot` waits on kernel modules inside the chroot and never completes. The web console and the docs use `sync && reboot -f`, but that has left Wi-Fi missing at least once ([BUG-011](#bug-011)). The root cause of both has not been analyzed.
 
 <a id="task-008"></a>
 ### TASK-008: Token or HTTP Basic auth for `snapshot.cgi`
@@ -184,7 +217,8 @@ Each hardware snapshot allocates about 3.1 MB of contiguous DMA memory. Watch fo
 
 | ID | Closed | Title | Commit / notes |
 | :--- | :--- | :--- | :--- |
-| BUG-007 | 2026-11-28 | `wifi.txt` was re-applied on every boot, overwriting Wi-Fi changes made in the web console and leaving the password on FAT32 | Fixed in `pivot_boot.sh` (one-shot); deploy in TASK-002 |
+| TASK-002 | 2026-11-28 | Deploy the one-shot `wifi.txt` `pivot_boot.sh` to the dev unit | MD5 parity restored (`1e56dd1b…`). On hardware, `wifi.txt` was applied once and deleted, and the next boot kept the config. HIL 44/46: both failures are BUG-012, unrelated. The deploy reboot caused the [incident](JOURNAL.md#2026-11-28-incident-remote-reboot-left-the-camera-offline-until-a-power-cycle) |
+| BUG-007 | 2026-11-28 | `wifi.txt` was re-applied on every boot, overwriting Wi-Fi changes made in the web console and leaving the password on FAT32 | Fixed in `pivot_boot.sh` (one-shot), deployed and verified on the dev unit (TASK-002) |
 | BUG-008 | 2026-11-28 | `prepare_sdcard.sh` host-disk guard missed LVM/NVMe roots (`sed` stripping, `lsblk -s` tree glyphs) | Rewritten with `lsblk -nrso` |
 | BUG-009 | 2026-11-28 | Home Assistant / go2rtc examples used an unauthenticated URL although RTSP auth is on by default | Examples fixed |
 | BUG-010 | 2026-11-28 | Docs placed "Reboot" on the Security page, claimed the hotspot opens when association fails, and said `00-stop-cloud` runs at boot | Docs fixed |

@@ -13,22 +13,25 @@ Make the project installable by other people with **factory-stock** cameras, not
 
 ## Last session (2026-11-28)
 
-* Reviewed the repository from the point of view of a new user who has a stock camera.
-* Discovered that the dev unit's stock `/etc` still carries fang-hacks patches (`DISABLE_CLOUD=1`). Factory cameras would run the vendor cloud app and the watchdog alongside our OS: **BUG-001**.
-* Added `backup_flash.sh`, the `prepare_sdcard.sh --recovery` mode and the one-shot `wifi.txt`, and fixed the provisioner's host-disk guard.
-* Split the documentation into `user/`, `technical/` and `project/` (this page, the backlog and the journal).
-* Not yet committed or deployed to the dev unit at the time of writing.
+* Usability review for new users. Added `backup_flash.sh`, `prepare_sdcard.sh --recovery`, the one-shot `wifi.txt`, and the docs split into `user/`, `technical/` and `project/`. Committed (`07c05e8`, `4f1397b`) and pushed.
+* Found **BUG-001**: the dev unit's stock `/etc` carries fang-hacks patches, so factory-stock cameras are untested.
+* TASK-002 done: the new `pivot_boot.sh` is deployed and verified on hardware.
+* **Incident:** the remote `reboot -f` used for the deploy left the camera without Wi-Fi (`wlan0` missing) until the user power-cycled it. Post-mortem in the [journal](JOURNAL.md#2026-11-28-incident-remote-reboot-left-the-camera-offline-until-a-power-cycle). This led to **BUG-011**, ANL-006 and TASK-012, a mandatory **critical change protocol** in `AGENTS.md`, and the read-only `embedded-reviewer` agent.
+* HIL after the incident: **44/46**. The two failures are a multi-client RTSP regression (**BUG-012**).
+* Not committed yet: the incident docs, the reviewer agent and the protocol (this update).
 
 ## Next steps (in order)
 
-1. **Commit** the 2026-11-28 work. ([TASK-003](BACKLOG.md#task-003) pushes it afterwards.)
-2. **[TASK-002](BACKLOG.md#task-002):** deploy the new `pivot_boot.sh` to the dev unit and rerun `make hil_test`.
-3. **[TASK-001](BACKLOG.md#task-001):** run `prepare_sdcard.sh` (both modes) against a real card.
-4. **[BUG-001](BACKLOG.md#bug-001) / [ANL-001](BACKLOG.md#anl-001):** get access to a factory-stock camera, answer the boot-order questions, then implement and validate the cloud/watchdog guard.
+1. **Commit** the incident documentation, the `embedded-reviewer` agent and the critical change protocol.
+2. **[BUG-012](BACKLOG.md#bug-012):** find out why 3 simultaneous RTSP clients hang (read-only investigation from a PC first). Also fix the misleading HIL message.
+3. **[BUG-011](BACKLOG.md#bug-011) + [TASK-012](BACKLOG.md#task-012):** boot diagnostics on FAT32, then Wi-Fi recovery in `01-network`. Both are critical changes: reviewer first, and reboot only with the user next to the camera.
+4. **[TASK-001](BACKLOG.md#task-001):** run `prepare_sdcard.sh` (both modes) on a real card.
+5. **[BUG-001](BACKLOG.md#bug-001) / [ANL-001](BACKLOG.md#anl-001):** get access to a factory-stock camera.
 
 ## Blockers
 
-* BUG-001 can only be validated on a factory-stock unit. The dev unit can't reproduce it without writing to its flash, which is not allowed.
+* BUG-001 can only be validated on a factory-stock unit.
+* **No remote reboots** of the dev unit until BUG-011 is fixed, unless the user is next to the camera (critical change protocol).
 
 ---
 
@@ -37,11 +40,14 @@ Make the project installable by other people with **factory-stock** cameras, not
 ### Dev unit
 * **Network endpoint:** `192.168.10.110` (maintainer's development unit)
 * **Stock side of the unit:** firmware `3.0.3.56` whose `/etc` (`mtd4`) was patched by an earlier fang-hacks install (`DISABLE_CLOUD=1`: no `iSC3S` cloud app, no `snx_wdt` watchdog). **Untouched factory firmware has not been validated yet** (see backlog).
-* **Parity:** 100% MD5 parity verified between the live MicroSD rootfs (`/`) and `custom_os/rootfs_overlay/`, as well as `snx_autorun.sh` and `pivot_boot.sh` on boot partitions (as of 2026-11-28; the one-shot `wifi.txt` change to `pivot_boot.sh` is not deployed on the unit yet).
+* **Parity:** 100% MD5 parity verified between the live MicroSD rootfs (`/`) and `custom_os/rootfs_overlay/`, as well as `snx_autorun.sh` and `pivot_boot.sh` on boot partitions (re-verified for `pivot_boot.sh` on 2026-11-28 after TASK-002: `1e56dd1b…`).
 * **Memory & CPU baseline:** `MemTotal` ~36 MB (`36,956 KB`), ~27 MB available (free + buffers + cache), idle load average `~0.10`, `snx_rtsp_server_auth` `VmRSS ~1.7 MB` with `8` open FDs when idle.
 * **Logging:** BusyBox `syslogd -C256 -m 0` (256 KB RAM ring buffer) owns `/dev/log` with `klogd` attached; `04-logrotate` caps `/tmp/*.log`, `/proc/1/root/var/log/*`, and `custom_boot.log` at 128 KB while pruning expired web sessions.
 
-### Verification baseline (2026-11-28)
+### Verification baseline
+
+**Latest run (2026-11-28, after the incident): 44/46.** The 2 Tier-7 failures are BUG-012. The earlier 46/46 run is detailed below.
+
 * **Host Unit Tests (`make test`):** **3/3 PASSED** (`test_alaw` 65,536-input ITU-T verification, `test_dsp_filter` 4th-order Butterworth HPF, `test_h264_sps` SDP/SPS parsing).
 * **HIL Qualification Suite (`make hil_test` against `192.168.10.110`):** **46/46 PASSED (100.0%)** in `161.46s` across all 7 tiers:
   * **Tier 1–3:** Unit checks, ARMv5 ELF ABI & `DT_NEEDED` audit, ICMP latency (`2.82 ms` avg), and port surface audit (only `22`, `80`, `554` open; `21`, `23`, `2323` closed).

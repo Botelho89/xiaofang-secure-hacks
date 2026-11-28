@@ -54,6 +54,16 @@ To try changes on a running camera without re-provisioning the card, copy the fi
 * Never commit flash dumps (`*.bin` in `backup_flash_mtd/`), Wi-Fi credentials or personal network details.
 * Code, comments and documentation are written in English.
 
+## Applying critical changes to a camera
+
+Changes to the boot chain, networking, kernel modules, the provisioner or persistent configuration, and any reboot, can make a camera unreachable. Its only remote access path is its own Wi-Fi. Follow the **critical change protocol** in [`AGENTS.md`](../../AGENTS.md):
+
+1. Get a review from the `embedded-reviewer` agent ([`.claude/agents/embedded-reviewer.md`](../../.claude/agents/embedded-reviewer.md)), or from a human with the same checklist.
+2. Have a rollback plan that does not need the network.
+3. Test without rebooting first.
+4. Reboot only with someone next to the camera.
+5. Verify with `make hil_test`.
+
 ## Keeping the project log up to date
 
 Every change that fixes, discovers or postpones something updates the project docs **in the same commit**:

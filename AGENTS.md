@@ -17,6 +17,18 @@ Consult [.agents/rules/xiaofang_camera.md](.agents/rules/xiaofang_camera.md) for
 * `docs/technical/`: for contributors. How it works, studies, how to build and test.
 * `docs/project/`: for resuming work. `STATUS.md` (where we stopped), `BACKLOG.md` (all open `BUG-`/`TASK-`/`ANL-` items), `JOURNAL.md` (append-only findings).
 
+## Critical change protocol (mandatory)
+
+A change is **critical** if it touches the boot chain (`custom_os/boot/*`, `etc/init.d/rcS`, `etc/scripts/*`), networking or Wi-Fi, kernel modules, `prepare_sdcard.sh`, persistent configuration on the camera, or if it reboots or power-cycles the camera. The camera's only remote access path is its own Wi-Fi: when that breaks, someone has to be physically at the camera (see the 2026-11-28 incident in `docs/project/JOURNAL.md`).
+
+Before applying a critical change to the camera:
+
+1. **Review:** run the `embedded-reviewer` subagent (`.claude/agents/embedded-reviewer.md`) on the diff **and** on the deployment plan. Do not apply on `NO-GO`. On `GO WITH CONDITIONS`, meet every condition first.
+2. **Plan:** write down which files go where, how parity is checked (MD5), and how to roll back **without network access** (e.g. keep the previous file on the SD card; remove `ENABLE_CUSTOM_BOOT` from a PC).
+3. **Test without rebooting first** whenever possible: `sh -n`, run the script by hand, or use a dry run.
+4. **Ask before any reboot or power-affecting command.** Tell the user what can go wrong, and reboot only after they confirm they are next to the camera and can power-cycle it. Prefer a power cycle by the user over a remote `reboot -f` (a warm reboot has already left Wi-Fi missing).
+5. **Verify** afterwards (`make hil_test` or the check named in the review), and record the result in `STATUS.md`. Record incidents in `JOURNAL.md`.
+
 ## Session protocol
 
 1. **At the start:** read `docs/project/STATUS.md`, then the relevant items in `docs/project/BACKLOG.md`. Check `docs/project/JOURNAL.md` before re-investigating anything.

@@ -103,3 +103,26 @@ Detailed write-ups live in the technical studies:
 * **Finding:** `wifi.txt` was re-applied on every boot, which silently undid Wi-Fi changes made in the web console. The host-disk guard in `prepare_sdcard.sh` never matched LVM or NVMe roots. The Home Assistant examples used unauthenticated URLs although auth is on by default. The README had no "start here" path for non-technical users.
 * **Consequence:** One-shot `wifi.txt`, a rewritten provisioner (`--recovery` mode, dependency and whole-disk checks), `backup_flash.sh`, and the docs split into `user/`, `technical/` and `project/`.
 * **Refs:** BACKLOG closed items BUG-007 to BUG-010, TASK-001, TASK-002.
+
+## 2026-11-28: INCIDENT: remote reboot left the camera offline until a power cycle
+
+* **What happened:** During TASK-002, the new `pivot_boot.sh` was copied to the dev unit (MD5 verified) and the camera was rebooted remotely with `sync && reboot -f`. It never came back on the network: no ping, ARP `INCOMPLETE`, nothing on the subnet with MAC `34:CE:00` or port 554. It stayed unreachable for about 9 minutes, until the user power-cycled it by hand. After the power cycle it booted normally.
+* **Evidence:** `custom_boot.log.1` (the failed boot) shows the new `pivot_boot.sh` working as intended ("wifi.txt applied and removed"). Then `01-network` found no Wi-Fi interface at all: `Could not read interface wlan0 flags: No such device` / `wlan0: Failed to initialize driver interface`. `udhcpc` kept retrying in the background forever, and nothing could recover without `wlan0`. On the following cold boot, `custom_boot.log` shows a normal association and `IP: 192.168.10.110`.
+* **Root cause (direct):** after a warm `reboot -f`, the USB Wi-Fi chip (RTL8188EUS) did not show up as `wlan0`. The cause is most likely the USB device not re-enumerating without a power cut, but that is not confirmed (ANL-006). `01-network` has no recovery path when `wlan0` is missing (BUG-011). The deployed change was **not** the cause, and it is now validated on hardware.
+* **Root cause (process):** a critical action was taken without the safeguards it needed:
+  1. A remote reboot of a device whose **only** access path is the same Wi-Fi it depends on.
+  2. No check that the user was next to the camera and ready to power-cycle it.
+  3. No review of the deployment plan, and no rollback plan that works without the network.
+  4. The known history wasn't taken into account: BUG-005 already says reboot on this hardware is fragile, and remote `reboot -f` had never been proven to bring Wi-Fi back reliably.
+* **Consequence / lessons:**
+  * A **critical change protocol** is now mandatory (`AGENTS.md`): reviewer pass, written deployment and rollback plan, test without rebooting first, ask before any reboot, verify afterwards.
+  * A read-only **`embedded-reviewer`** subagent (`.claude/agents/embedded-reviewer.md`) reviews every critical change and its deployment plan, and returns GO / GO WITH CONDITIONS / NO-GO. Reachability after reboot is its first checklist item.
+  * Treat any remote reboot as possibly needing a person at the camera. Prefer a power cycle by the user.
+* **Refs:** BUG-011, ANL-006, TASK-012, BUG-005, TASK-002.
+
+## 2026-11-28: Multi-client RTSP regression found by HIL after the incident
+
+* **Finding:** After the power cycle, `make hil_test` scored 44/46. With 3 simultaneous clients, some hang forever and ffmpeg reports non-monotonic DTS on both video and audio. A single client works. The 65 s session reclamation still cleans up afterwards.
+* **Evidence:** HIL log (soak duration 30 047 ms = the per-client 30 s timeout), and a manual three-client ffmpeg reproduction.
+* **Consequence:** Opened BUG-012. TASK-002 closed: its change only touches Wi-Fi provisioning and was verified on hardware. Also noted that the HIL message for this test is static and hides which client failed.
+* **Refs:** BUG-012, TASK-002.
