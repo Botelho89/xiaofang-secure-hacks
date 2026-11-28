@@ -22,14 +22,20 @@ Used as a module by tests/hil_test_suite.py when ffprobe/ffmpeg are missing.
 import argparse
 import base64
 import hashlib
+import os
 import re
 import socket
 import struct
 import sys
 import time
 
-DEFAULTS = dict(host="192.168.0.201", port=554, path="unicast",
-                user="admin", password="ismart12")
+DEFAULTS = dict(
+    host=os.environ.get("CAM_IP", "192.168.10.110"),
+    port=int(os.environ.get("RTSP_PORT", "554")),
+    path=os.environ.get("RTSP_PATH", "unicast"),
+    user=os.environ.get("RTSP_USER", "admin"),
+    password=os.environ.get("RTSP_PASS", "ismart12"),
+)
 
 
 class RtspError(Exception):

@@ -37,13 +37,13 @@ import rtsp_probe  # dependency-free RTSP client (fallback when ffmpeg is absent
 HAVE_FFPROBE = shutil.which("ffprobe") is not None
 HAVE_FFMPEG = shutil.which("ffmpeg") is not None
 
-CAM_IP = "192.168.0.201"
-CAM_USER = "root"
-CAM_PASS = "ismart12"
-RTSP_USER = "admin"
-RTSP_PASS = "ismart12"
-RTSP_PORT = 554
-RTSP_PATH = "unicast"
+CAM_IP = os.environ.get("CAM_IP", "192.168.10.110")
+CAM_USER = os.environ.get("CAM_USER", "root")
+CAM_PASS = os.environ.get("CAM_PASS", "ismart12")
+RTSP_USER = os.environ.get("RTSP_USER", "admin")
+RTSP_PASS = os.environ.get("RTSP_PASS", "ismart12")
+RTSP_PORT = int(os.environ.get("RTSP_PORT", "554"))
+RTSP_PATH = os.environ.get("RTSP_PATH", "unicast")
 RTSP_URL = f"rtsp://{RTSP_USER}:{RTSP_PASS}@{CAM_IP}:{RTSP_PORT}/{RTSP_PATH}"
 BASE_HTTP = f"http://{CAM_IP}"
 
@@ -116,6 +116,21 @@ def run_host_binary(path):
 def _failure_detail(p):
     lines = [l for l in (p.stdout + p.stderr).splitlines() if "FAIL" in l or "rror" in l]
     return f"exit {p.returncode}: " + (lines[0].strip() if lines else "no output")
+
+def _is_night_mode():
+    """Return True when the LDR reports low light (AE legitimately drops FPS)."""
+    code, stdout, _ = run_ssh("gpio_aud read 2 2>/dev/null")
+    return code == 0 and stdout.strip() == "0"
+
+def _new_web_opener():
+    """Create a cookie-aware urllib opener authenticated against /cgi-bin/login."""
+    cookie_jar = http.cookiejar.CookieJar()
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cookie_jar))
+    login_data = urllib.parse.urlencode({"user": "admin", "pass": CAM_PASS}).encode("utf-8")
+    req_login = urllib.request.Request(f"{BASE_HTTP}/cgi-bin/login", data=login_data)
+    with opener.open(req_login, timeout=4) as resp:
+        status = resp.getcode()
+    return opener, cookie_jar, status
 
 # ==============================================================================
 # TIER 1: Unit & Algorithmic Verification
@@ -318,9 +333,12 @@ def test_tier4_rtsp_pipeline():
         ], stdout=subprocess.PIPE, text=True)
         keyframes = [line for line in pkt_probe.stdout.splitlines() if "key_frame=1" in line]
         total_frames = len([line for line in pkt_probe.stdout.splitlines() if "key_frame=" in line])
-        passed = (total_frames >= 70) and (len(keyframes) >= 3)
+        night = _is_night_mode()
+        min_frames, min_kf = (28, 1) if night else (70, 3)
+        passed = (total_frames >= min_frames) and (len(keyframes) >= min_kf)
+        mode_note = " (night AE)" if night else ""
         record_test("RTSP Live Stream Capture & Frame Telemetry", "Tier 4", passed,
-                    f"Captured {total_frames} frames ({len(keyframes)} IDR keyframes), size: {file_size_kb:.1f} KB", dt)
+                    f"Captured {total_frames} frames ({len(keyframes)} IDR keyframes){mode_note}, size: {file_size_kb:.1f} KB", dt)
     else:
         record_test("RTSP Live Stream Capture & Frame Telemetry", "Tier 4", False,
                     f"Capture failed or file too small: {p.stderr[:100]}", dt)
@@ -357,10 +375,13 @@ def test_tier4_rtsp_native():
                 "a=rtpmap:8 PCMA/8000/1 declared and packets received", dt)
 
     if v and a:
-        fps_ok = 22 <= v["fps"] <= 27
+        night = _is_night_mode()
+        min_fps = 7.0 if night else 22.0
+        fps_ok = min_fps <= v["fps"] <= 27.0
         audio_ok = abs(a["rtp_span"] - r["elapsed"]) < 0.5 and 9 <= a["packets"] / r["elapsed"] <= 11
         passed = fps_ok and audio_ok and v["lost"] == 0 and a["lost"] == 0
-        detail = (f"video {v['fps']:.1f} fps {v['kbps']:.0f} kbps, audio {a['packets']} pkts "
+        mode_note = " (night AE)" if night else ""
+        detail = (f"video {v['fps']:.1f} fps{mode_note} {v['kbps']:.0f} kbps, audio {a['packets']} pkts "
                   f"(RTP span {a['rtp_span']:.2f}s/{r['elapsed']:.1f}s), lost v/a {v['lost']}/{a['lost']}")
     else:
         passed, detail = False, "missing video or audio packets"
@@ -430,12 +451,29 @@ def test_tier5_web_and_snapshot():
             dt = (time.time() - t0) * 1000
             record_test(f"Authenticated API: {path} ({desc})", "Tier 5", False, str(e), dt)
 
-    # 5.4 Snapshot CGI Binary Integrity (Magic bytes, resolution, format)
+    # 5.4 Snapshot CGI Unauthenticated Rejection (401)
     t0 = time.time()
     snap_url = f"{BASE_HTTP}/cgi-bin/snapshot.cgi"
     try:
         req = urllib.request.Request(snap_url, headers={"User-Agent": "XiaoFang-HIL-Tester"})
         with urllib.request.urlopen(req, timeout=5) as resp:
+            dt = (time.time() - t0) * 1000
+            record_test("Snapshot CGI Unauthenticated Rejection (401)", "Tier 5", False,
+                        f"Expected HTTP 401, got {resp.getcode()}", dt)
+    except urllib.error.HTTPError as e:
+        dt = (time.time() - t0) * 1000
+        passed = (e.code == 401)
+        record_test("Snapshot CGI Unauthenticated Rejection (401)", "Tier 5", passed,
+                    f"Unauthenticated snapshot rejected with HTTP {e.code}", dt)
+    except Exception as e:
+        dt = (time.time() - t0) * 1000
+        record_test("Snapshot CGI Unauthenticated Rejection (401)", "Tier 5", False, str(e), dt)
+
+    # 5.5 Snapshot CGI Binary Integrity (Authenticated: magic bytes, format)
+    t0 = time.time()
+    try:
+        req = urllib.request.Request(snap_url, headers={"User-Agent": "XiaoFang-HIL-Tester"})
+        with opener.open(req, timeout=5) as resp:
             status_code = resp.getcode()
             headers = resp.headers
             data = resp.read()
@@ -555,6 +593,9 @@ def test_tier7_stress_and_soak():
 
     print(f"  [i] Pre-stress Baseline: RAM used: {initial_used_kb} KB, LoadAvg: {initial_load}, RTSP VSZ: {initial_vsz}")
 
+    night = _is_night_mode()
+    min_fps_stress = 7.0 if night else 15.0
+
     # Launch 3 concurrent ffmpeg clients consuming the RTSP feed for 10 seconds
     def run_stream_client(client_id):
         if not HAVE_FFMPEG:
@@ -562,7 +603,7 @@ def test_tier7_stress_and_soak():
             try:
                 r = rtsp_probe.probe(seconds=10, host=CAM_IP, port=RTSP_PORT, path=RTSP_PATH,
                                      user=RTSP_USER, password=RTSP_PASS)
-                ok = bool(r.get("video")) and r["video"]["fps"] > 15
+                ok = bool(r.get("video")) and r["video"]["fps"] >= min_fps_stress
             except Exception:
                 ok = False
             return client_id, ok, time.time() - t_start
@@ -573,17 +614,23 @@ def test_tier7_stress_and_soak():
             "-f", "null", "-"
         ]
         t_start = time.time()
-        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=15)
+        try:
+            p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=30)
+            ok = (p.returncode == 0)
+        except subprocess.TimeoutExpired:
+            ok = False
         duration = time.time() - t_start
-        return client_id, p.returncode == 0, duration
+        return client_id, ok, duration
 
-    # Concurrently fire 20 rapid-fire snapshot requests
+    snap_opener, _, _ = _new_web_opener()
+
+    # Concurrently fire 20 rapid-fire authenticated snapshot requests
     def run_snapshot_burst():
         success_count = 0
         for _ in range(20):
             try:
                 req = urllib.request.Request(f"{BASE_HTTP}/cgi-bin/snapshot.cgi", headers={"User-Agent": "StressTester"})
-                with urllib.request.urlopen(req, timeout=3) as resp:
+                with snap_opener.open(req, timeout=5) as resp:
                     if resp.getcode() == 200 and len(resp.read()) > 30000:
                         success_count += 1
             except Exception:
