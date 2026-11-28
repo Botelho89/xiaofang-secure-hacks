@@ -59,7 +59,7 @@ flowchart TD
 3. **Incompatibility with Open NVR Standards:**
    * Factory builds lack standard **RTSP (Real-Time Streaming Protocol)** and **ONVIF** interfaces, blocking direct integration with **Home Assistant**, **Frigate NVR**, **Shinobi**, or on-premise NVRs.
 4. **Severe Hardware Memory & CPU Saturation:**
-   * The Sonix SN98600 SoC integrates **64 MB of DDR RAM** (of which ~42 MB is allocatable by userland after ISP and VC memory reservations).
+   * The Sonix SN98600 SoC integrates **64 MB of DDR RAM** (of which 22 MB is carved out for the hardware ISP and VC engines, leaving `MemTotal` ~36 MB allocatable by Linux after kernel static reservations).
    * Factory builds spawn memory-heavy background daemons (`iSC3S`, `miio_client`, `test_UP`), exhausting available memory, forcing page churn, and elevating ARM9 core temperatures.
 5. **High Latency & WAN Failure Sensitivity:**
    * Viewing camera video from the same room still negotiates sessions through remote cloud relays. WAN outages cut off access entirely.
@@ -70,7 +70,7 @@ flowchart TD
 
 ### 1.2 The Decoupled Architecture: 100% Local & Autonomous
 
-* **Absolute Data Sovereignty (Zero Cloud / Zero Telemetria):** No packets leave the local subnet. All vendor cloud binaries are disabled at boot.
+* **Absolute Data Sovereignty (Zero Cloud / Zero Telemetry):** No packets leave the local subnet. All vendor cloud binaries are disabled at boot.
 * **Open Standard RTSP:** RFC 2326 compliant RTSP streaming server delivering 1080p25 H.264 video and 8 kHz G.711 A-law audio on standard port `554`.
 * **Security Hardening:** Digest authentication for RTSP streaming (`-A user:pass`), web management interface with SHA3-512 salted hashes, CSRF validation, and brute-force protection.
 * **Low Resource Footprint:** Idle CPU usage drops to ~5–10% with > 25 MB free RAM, keeping the SoC cool for continuous 24/7 recording.
@@ -171,7 +171,7 @@ xiaofang-secure-hacks/
 | Subsystem | Hardware Specification | Embedded Engineering Details |
 | :--- | :--- | :--- |
 | **Main SoC** | **Sonix SN98600** (ARM926EJ-S @ ~402 MHz) | ARMv5TEJ architecture, 16 KB I-Cache, 16 KB D-Cache, Little-Endian. |
-| **System RAM** | **64 MB DDR** (in-package integration) | Statically partitioned: 10 MB (ISP), 12 MB (VC), ~42 MB usable by Linux. |
+| **System RAM** | **64 MB DDR** (in-package integration) | Statically partitioned: 10 MB (ISP), 12 MB (VC), `MemTotal` ~36 MB usable by Linux. |
 | **Image Sensor** | **SmartSens SC2135** (CMOS 1/2.7") | 1080p Full HD (1920x1080), electronic rolling shutter, $2.8\mu\text{m}$ pitch. |
 | **Onboard Flash**| **16 MB SPI NOR Flash** (`0x01000000` bytes) | Partitioned into 6 MTD blocks (`mtd0` through `mtd5`). |
 | **WLAN Module** | **Realtek RTL8188EUS** (802.11b/g/n) | USB 2.0 internal bus interface, integrated PCB trace antenna. |
@@ -222,7 +222,7 @@ Factory configurations defaulted to muted gain stages, resulting in inaudible au
 [Electret Capsule] 
        │
        ▼
- [SIG Capture Boost: +30 dB] ──► [SIG Capture PGA: +28.5 dB] ──► [PCM Ch0 Gain: 20]
+ [SIG Capture Boost: +30 dB] ──► [SIG Capture PGA: +24.0 dB] ──► [PCM Ch0 Gain: 18]
                                                                         │
                                                                         ▼
                                                    [4th-Order Butterworth HPF @ 220 Hz]

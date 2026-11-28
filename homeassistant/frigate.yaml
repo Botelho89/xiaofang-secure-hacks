@@ -16,7 +16,7 @@ go2rtc:
   streams:
     xiaofang:
       # Format: rtsp://<user>:<password>@<CAMERA_IP>:554/unicast
-      - "rtsp://admin:ismart12@192.168.0.201:554/unicast#backchannel=0#transport=tcp"
+      - "rtsp://admin:ismart12@<CAMERA_IP>:554/unicast#backchannel=0#transport=tcp"
 
 cameras:
   xiaofang:

@@ -230,8 +230,10 @@ if [ -n "$WIFI_SSID" ]; then
   echo "   -> Camera will automatically associate to '$WIFI_SSID' via DHCP."
 else
   echo "   -> If previously paired: inherits Wi-Fi from internal SPI NOR."
-  echo "   -> If unconfigured or association fails: launches 'XiaoFang-XXXX' AP"
-  echo "      at IP 192.168.4.1 for direct web browser onboarding."
+  echo "   -> If unconfigured: launches 'XiaoFang-XXXX' AP at 192.168.4.1"
+  echo "      for direct web browser onboarding."
+  echo "   -> If router association is slow: retries DHCP persistently in background"
+  echo "      (hold SETUP button for 3s to switch to AP mode on demand)."
   echo "   -> To configure offline on Windows/Mac: edit 'wifi.txt' on FAT32"
   echo "      with ssid=... and password=..."
 fi

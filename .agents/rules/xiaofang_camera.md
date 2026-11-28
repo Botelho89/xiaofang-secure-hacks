@@ -5,18 +5,18 @@ This project contains the reverse engineering, embedded firmware customizations,
 ---
 
 ## 1. Network Connectivity & Device Access
-* **Camera IP Address**: `192.168.0.201`
+* **Camera IP Address**: `192.168.10.110`
 * **SSH Remote Access**:
   * User: `root`
   * Password: `ismart12`
-  * Direct command: `sshpass -p ismart12 ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@192.168.0.201`
+  * Direct command: `sshpass -p ismart12 ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@192.168.10.110`
 * **RTSP Streaming (Port 554)**:
-  * Unicast URL: `rtsp://192.168.0.201/unicast`
-  * Multicast URL: `rtsp://192.168.0.201/multicast`
+  * Unicast URL: `rtsp://192.168.10.110/unicast`
+  * Multicast URL: `rtsp://192.168.10.110/multicast`
 * **Web Management Console (Port 80)**:
-  * URL: `http://192.168.0.201`
+  * URL: `http://192.168.10.110`
 * **Instant JPEG Snapshot**:
-  * URL: `http://192.168.0.201/cgi-bin/snapshot.cgi`
+  * URL: `http://192.168.10.110/cgi-bin/snapshot.cgi` (requires authenticated web session cookie `fang_sid`)
 
 ---
 

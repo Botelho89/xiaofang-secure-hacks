@@ -17,7 +17,7 @@ The primary objective of this project is liberating hardware from vendor lock-in
 3. **Incompatibility with Open NVR Standards:**
    * Vendor firmware omits industry standards: **RFC 2326 RTSP** and **ONVIF**. Direct integration into **Home Assistant**, local **NVR** appliances, or computer vision engines (**Frigate NVR** with Coral TPU acceleration) is blocked by design.
 4. **Severe Hardware Resource Saturation:**
-   * The Sonix SN98600 SoC contains **64 MB DDR SDRAM**, of which 22 MB are carved out by kernel bootargs for the hardware ISP and H.264 video codec engines, leaving only **~42 MB** for kernel structures and userland.
+   * The Sonix SN98600 SoC contains **64 MB DDR SDRAM**, of which 22 MB are carved out by kernel bootargs for the hardware ISP and H.264 video codec engines, leaving **~36 MB** (`MemTotal`) for kernel structures and userland after kernel static reservations.
    * Vendor firmware executes memory-heavy background daemons:
      * `/usr/bin/iSC3S/iSC3S`: Monolithic cloud process (~18 MB virtual memory).
      * `miio_client`: Xiaomi telemetry and message broker client.
@@ -78,7 +78,7 @@ console=ttyS0,115200 root=/dev/mtdblock2 init=/linuxrc mem=64M isp=10M vc=12M vo
 1. **`isp=10M` (10 MB):** Dedicated DMA buffer for the Image Signal Processor (ISP). Buffers raw Bayer frames from the SmartSens SC2135 sensor (demosaicing, 3A auto-exposure, OSD blending, NR3D, DRC).
 2. **`vc=12M` (12 MB):** Dedicated DMA buffer for the Video Codec (VC) hardware accelerator (H.264 reference frame rings and entropy encoding).
 3. **`vo=0M` (0 MB):** Video Output disabled (no display output).
-4. **Kernel + Userland Usable Pool:** **~42 MB**.
+4. **Kernel + Userland Usable Pool (`MemTotal`):** **~36 MB** (after kernel static reservations from the remaining 42 MB).
 
 ---
 
@@ -153,7 +153,7 @@ Evaluating **Yocto Project (Poky/OpenEmbedded)** against **Buildroot** for the r
 
 | Engineering Parameter | Yocto Project (Poky) | Buildroot (Chosen Platform) | Verdict |
 | :--- | :--- | :--- | :--- |
-| **Target Architecture** | Modern multicore Cortex-A/x86 with gigabytes of RAM. | Constrained microprocessors (ARM926, MIPS), 16–64 MB RAM, 8–16 MB NOR. | **Buildroot is optimal**. Usable RAM is only 42 MB. |
+| **Target Architecture** | Modern multicore Cortex-A/x86 with gigabytes of RAM. | Constrained microprocessors (ARM926, MIPS), 16–64 MB RAM, 8–16 MB NOR. | **Buildroot is optimal**. Usable RAM (`MemTotal`) is ~36 MB. |
 | **Idle RAM Footprint** | ~25 MB to 45 MB (SysVinit; systemd unviable). | **~4 MB to 6 MB** (BusyBox init + uClibc-ng). | **Buildroot**: Yocto triggers kernel OOM Killer during streaming. |
 | **Rootfs Image Size** | Rarely under 20 MB without surgical recipe stripping. | **2.5 MB to 3.5 MB** compressed (CramFS/SquashFS). | **Buildroot**: Fits cleanly within 7 MB `mtd2` limit. |
 | **BSP Layer Maintenance** | No upstream `meta-sonix`. Requires maintaining custom `.bb` recipes. | Highly modular; supports external toolchains, custom packages, and overlay trees. | **Buildroot**: Faster iteration with zero recipe overhead. |
@@ -186,7 +186,7 @@ Evaluating **Yocto Project (Poky/OpenEmbedded)** against **Buildroot** for the r
 
 ## 7. Resource Management & Streaming Optimization
 
-On an ARM926EJ-S @ 402 MHz core with ~42 MB usable RAM:
+On an ARM926EJ-S @ 402 MHz core with ~36 MB usable RAM (`MemTotal`):
 
 1. **Zero-Copy Streaming Pipeline:**
    * The `snx_vc` hardware encoder delivers H.264 NAL units directly into kernel DMA rings (`/dev/video1`).
@@ -203,8 +203,8 @@ On an ARM926EJ-S @ 402 MHz core with ~42 MB usable RAM:
      * The integrated Sigma-Delta ADC (`snx_aud_sigma.ko`) starts attenuated or muted by default (`0 dB` or `-12 dB`), yielding an average signal level of `-45.7 dB` (inaudible silence).
      * The hardware mixer controls are initialized at stream start:
        1. `SIG Capture Boost` = `+30 dB` (enum index 3)
-       2. `SIG Capture PGA` = `+28.5 dB` (enum index 28)
-       3. `PCM Capture Channel0 Gain` = `20` (maximum digital stage)
+       2. `SIG Capture PGA` = `+24.0 dB` (enum index 25)
+       3. `PCM Capture Channel0 Gain` = `18` (digital stage, 0–20)
        4. `PCM Capture Channel0 Gain-Switch` = `ON (1)`
        5. `PCM Capture Channel0 Mute-Switch` = `OFF (0)`
      * This brings conversational dialogue to **`-23.6 dB`** average with peaks at **`-9.9 dB`** (clean speech headroom without clipping).

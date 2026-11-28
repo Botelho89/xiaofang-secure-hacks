@@ -1,7 +1,9 @@
 #!/bin/sh
 # ==============================================================================
-# XiaoFang Secure OS - Wi-Fi Network Manager with Auto-AP Failover
-# Supports: Client Station mode with automatic fallback to Access Point (Hotspot)
+# XiaoFang Secure OS - Wi-Fi Network Manager (Client Station & Access Point)
+# Automatically starts Access Point (192.168.4.1) when no Wi-Fi credentials
+# are configured; when configured, retries DHCP in background and supports
+# on-demand AP/Client toggle via the SETUP button (03-button-daemon).
 # ==============================================================================
 
 PIDFILE="/var/run/wpa_supplicant.pid"
