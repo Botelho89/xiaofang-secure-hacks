@@ -4,6 +4,16 @@
 # Integrates with RTSP server via hardware MJPEG (/dev/video2)
 # WITHOUT INTERRUPTING OR DROPPING ACTIVE RTSP STREAMING CLIENTS
 # ==============================================================================
+. ./func.cgi
+if ! check_session; then
+  echo "Status: 401 Unauthorized"
+  echo "Content-Type: text/plain"
+  echo "Cache-Control: no-store"
+  echo ""
+  echo "Authentication required."
+  exit 0
+fi
+
 PREVIEW_FILE="/tmp/preview.jpg"
 REQ_FILE="/tmp/snapshot_req"
 LOCK_FILE="/tmp/snapshot.lock"

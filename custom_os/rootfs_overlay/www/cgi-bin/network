@@ -30,16 +30,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
             MSG_ERR="Enter Wi-Fi network SSID and password."
           else
             cp -a "$CFG_CLIENT" "${CFG_CLIENT}.bak" 2>/dev/null
-            cat << EOF > "$CFG_CLIENT"
-ctrl_interface=/var/run/wpa_supplicant
-update_config=1
-network={
-	ssid="${clean_ssid}"
-	scan_ssid=1
-	key_mgmt=WPA-PSK
-	psk="${clean_key}"
-}
-EOF
+            printf 'ctrl_interface=/var/run/wpa_supplicant\nupdate_config=1\nnetwork={\n\tssid="%s"\n\tscan_ssid=1\n\tkey_mgmt=WPA-PSK\n\tpsk="%s"\n}\n' "$clean_ssid" "$clean_key" > "$CFG_CLIENT"
             chmod 600 "$CFG_CLIENT"
             sed -i "s/^NETWORK_MODE=.*/NETWORK_MODE=1/" /etc/fang_hacks.cfg 2>/dev/null
             CFG_MODE=1
@@ -54,7 +45,18 @@ EOF
           fi
         elif [ "$new_mode" = "2" ]; then
           if [ -n "$clean_ssid" ] && [ -n "$clean_key" ] && [ -f "$CFG_AP" ]; then
-            sed -i.bak "s/^ssid=.*/ssid=${clean_ssid}/; s/^wpa_passphrase=.*/wpa_passphrase=${clean_key}/" "$CFG_AP" 2>&1
+            cp -a "$CFG_AP" "${CFG_AP}.bak" 2>/dev/null
+            awk -v ssid="$clean_ssid" -v psk="$clean_key" '
+              BEGIN { found_ssid = 0; found_psk = 0 }
+              /^ssid=/ { print "ssid=" ssid; found_ssid = 1; next }
+              /^wpa_passphrase=/ { print "wpa_passphrase=" psk; found_psk = 1; next }
+              { print }
+              END {
+                if (!found_ssid) print "ssid=" ssid
+                if (!found_psk) print "wpa_passphrase=" psk
+              }
+            ' "$CFG_AP" > "${CFG_AP}.tmp" && mv "${CFG_AP}.tmp" "$CFG_AP"
+            chmod 600 "$CFG_AP" 2>/dev/null
             sed -i "s/^NETWORK_MODE=.*/NETWORK_MODE=2/" /etc/fang_hacks.cfg 2>/dev/null
             CFG_MODE=2
             MSG_OK="Access Point (Hotspot) configuration saved successfully."
@@ -125,7 +127,7 @@ cat << EOF
   <div class="card" style="margin-bottom:0;">
     <div class="card-header">
       <div class="card-title">Wi-Fi Configuration (WPA/WPA2 Client)</div>
-      $([ "$CUR_IP" = "192.168.4.1" ] && echo '<span class="badge badge-warning">Hotspot Active</span>' || echo '<span class="badge badge-success">Client Mode</span>')
+      $([ "$CUR_IP" = "192.168.4.1" ] && echo '<span class="badge badge-warn">Hotspot Active</span>' || echo '<span class="badge badge-success">Client Mode</span>')
     </div>
     <form method="post" action="/cgi-bin/network">
       <input type="hidden" name="csrf" value="${CSRF_TOKEN}">

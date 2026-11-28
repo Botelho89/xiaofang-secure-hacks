@@ -158,8 +158,9 @@ if [ -d "$SCRIPT_HOME" ]; then
       is_running=0
     fi
 
+    esc_s="$(html_escape "$s")"
     echo "<tr>"
-    echo "<td class='td-name nowrap'><strong><code>$(html_escape "$s")</code></strong></td>"
+    echo "<td class='td-name nowrap'><strong><code>$esc_s</code></strong></td>"
     echo "<td class='td-desc' style='color:var(--text-muted);font-size:0.82rem;'>$s_desc</td>"
     echo "<td data-label='At boot'>$boot_badge</td>"
     if [ -n "$run_detail" ]; then
@@ -175,7 +176,7 @@ if [ -d "$SCRIPT_HOME" ]; then
         cat << EOF
 <form method="post" action="/cgi-bin/scripts" style="display:inline;">
   <input type="hidden" name="csrf" value="${CSRF_TOKEN}">
-  <input type="hidden" name="script" value="$s">
+  <input type="hidden" name="script" value="$esc_s">
   <input type="hidden" name="cmd" value="stop">
   <button type="submit" class="btn btn-danger btn-sm">Stop</button>
 </form>
@@ -186,7 +187,7 @@ EOF
         cat << EOF
 <form method="post" action="/cgi-bin/scripts" style="display:inline;">
   <input type="hidden" name="csrf" value="${CSRF_TOKEN}">
-  <input type="hidden" name="script" value="$s">
+  <input type="hidden" name="script" value="$esc_s">
   <input type="hidden" name="cmd" value="start">
   <button type="submit" class="btn btn-success btn-sm">Start</button>
 </form>
@@ -200,7 +201,7 @@ EOF
         cat << EOF
 <form method="post" action="/cgi-bin/scripts" style="display:inline;margin-left:0.25rem;">
   <input type="hidden" name="csrf" value="${CSRF_TOKEN}">
-  <input type="hidden" name="script" value="$s">
+  <input type="hidden" name="script" value="$esc_s">
   <input type="hidden" name="cmd" value="disable">
   <button type="submit" class="btn btn-secondary btn-sm">Disable Boot</button>
 </form>
@@ -210,14 +211,14 @@ EOF
       cat << EOF
 <form method="post" action="/cgi-bin/scripts" style="display:inline;margin-left:0.25rem;">
   <input type="hidden" name="csrf" value="${CSRF_TOKEN}">
-  <input type="hidden" name="script" value="$s">
+  <input type="hidden" name="script" value="$esc_s">
   <input type="hidden" name="cmd" value="enable">
   <button type="submit" class="btn btn-secondary btn-sm">Enable Boot</button>
 </form>
 EOF
     fi
 
-    echo "<a href='/cgi-bin/scripts?cmd=view&script=$s' class='btn btn-secondary btn-sm' style='margin-left:0.25rem;'>View Code</a>"
+    echo "<a href='/cgi-bin/scripts?cmd=view&script=$esc_s' class='btn btn-secondary btn-sm' style='margin-left:0.25rem;'>View Code</a>"
     echo "</td></tr>"
   done
 fi
