@@ -13,45 +13,24 @@ gpio_aud write 1 0 0 2>/dev/null
 
 apply_day_profile()
 {
-  [ -f "$CONF_FILE" ] && . "$CONF_FILE"
   echo "[IR-Control] Applying day profile (light detected / day mode)..."
   # Mechanical IR-cut filter over the sensor (blocks infrared)
   gpio_ms1 -n 2 -m 1 -v 1 2>/dev/null
   # Infrared LEDs off
   gpio_aud write 1 0 0 2>/dev/null
-
-  printf "0x%x\n" "${DAY_SATURATION:-64}" > /proc/isp/filter/saturation 2>/dev/null
-  printf "0x%x\n" "${DAY_BRIGHTNESS:-64}" > /proc/isp/filter/brightness 2>/dev/null
-  printf "0x%x\n" "${DAY_CONTRAST:-32}" > /proc/isp/filter/contrast 2>/dev/null
-  printf "0x%x\n" "${DAY_GAMMA:-100}" > /proc/isp/filter/gamma 2>/dev/null
-  printf "0x%x\n" "${DAY_SHARPNESS:-3}" > /proc/isp/filter/sharpness 2>/dev/null
-  echo "${DAY_OFFSET:-0}" > /proc/isp/ae/offset 2>/dev/null
-  echo "0x1" > /proc/isp/nr3d/enable 2>/dev/null
-  printf "0x%x\n" "${DAY_NR3D:-32}" > /proc/isp/nr3d/intensity 2>/dev/null
-  echo "0x1" > /proc/isp/drc/enable 2>/dev/null
-  printf "0x%x\n" "${DAY_DRC:-8}" > /proc/isp/drc/intensity 2>/dev/null
+  /usr/bin/fang-isp-apply day
 }
 
 apply_night_profile()
 {
-  [ -f "$CONF_FILE" ] && . "$CONF_FILE"
   echo "[IR-Control] Applying night profile (infrared active / night mode)..."
-  # Zero saturation (monochrome avoids chromatic aberration under IR)
+  # Zero saturation before retracting the IR-cut filter to avoid a brief pink flash
   echo "0x0" > /proc/isp/filter/saturation 2>/dev/null
   # Infrared LEDs on
   gpio_aud write 1 0 1 2>/dev/null
   # Mechanical IR-cut filter retracted (lets infrared light through)
   gpio_ms1 -n 2 -m 1 -v 0 2>/dev/null
-
-  printf "0x%x\n" "${NIGHT_BRIGHTNESS:-80}" > /proc/isp/filter/brightness 2>/dev/null
-  printf "0x%x\n" "${NIGHT_CONTRAST:-34}" > /proc/isp/filter/contrast 2>/dev/null
-  printf "0x%x\n" "${NIGHT_GAMMA:-128}" > /proc/isp/filter/gamma 2>/dev/null
-  printf "0x%x\n" "${NIGHT_SHARPNESS:-2}" > /proc/isp/filter/sharpness 2>/dev/null
-  echo "${NIGHT_OFFSET:-25}" > /proc/isp/ae/offset 2>/dev/null
-  echo "0x1" > /proc/isp/nr3d/enable 2>/dev/null
-  printf "0x%x\n" "${NIGHT_NR3D:-96}" > /proc/isp/nr3d/intensity 2>/dev/null
-  echo "0x1" > /proc/isp/drc/enable 2>/dev/null
-  printf "0x%x\n" "${NIGHT_DRC:-16}" > /proc/isp/drc/intensity 2>/dev/null
+  /usr/bin/fang-isp-apply night
 }
 
 sleep 1

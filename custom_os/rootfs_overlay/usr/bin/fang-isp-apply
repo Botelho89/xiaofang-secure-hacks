@@ -1,0 +1,71 @@
+#!/bin/sh
+# ==============================================================================
+# fang-isp-apply - Centralized Sonix SN98600 ISP profile and parameter loader
+# ==============================================================================
+CONF_FILE="/etc/camera.conf"
+[ -f "$CONF_FILE" ] && . "$CONF_FILE"
+
+apply_day()
+{
+  printf "0x%x\n" "${DAY_SATURATION:-64}" > /proc/isp/filter/saturation 2>/dev/null
+  printf "0x%x\n" "${DAY_BRIGHTNESS:-64}" > /proc/isp/filter/brightness 2>/dev/null
+  printf "0x%x\n" "${DAY_CONTRAST:-32}" > /proc/isp/filter/contrast 2>/dev/null
+  printf "0x%x\n" "${DAY_GAMMA:-100}" > /proc/isp/filter/gamma 2>/dev/null
+  printf "0x%x\n" "${DAY_SHARPNESS:-3}" > /proc/isp/filter/sharpness 2>/dev/null
+  echo "${DAY_OFFSET:-0}" > /proc/isp/ae/offset 2>/dev/null
+  echo "0x1" > /proc/isp/nr3d/enable 2>/dev/null
+  printf "0x%x\n" "${DAY_NR3D:-32}" > /proc/isp/nr3d/intensity 2>/dev/null
+  echo "0x1" > /proc/isp/drc/enable 2>/dev/null
+  printf "0x%x\n" "${DAY_DRC:-8}" > /proc/isp/drc/intensity 2>/dev/null
+}
+
+apply_night()
+{
+  echo "0x0" > /proc/isp/filter/saturation 2>/dev/null
+  printf "0x%x\n" "${NIGHT_BRIGHTNESS:-80}" > /proc/isp/filter/brightness 2>/dev/null
+  printf "0x%x\n" "${NIGHT_CONTRAST:-34}" > /proc/isp/filter/contrast 2>/dev/null
+  printf "0x%x\n" "${NIGHT_GAMMA:-128}" > /proc/isp/filter/gamma 2>/dev/null
+  printf "0x%x\n" "${NIGHT_SHARPNESS:-2}" > /proc/isp/filter/sharpness 2>/dev/null
+  echo "${NIGHT_OFFSET:-25}" > /proc/isp/ae/offset 2>/dev/null
+  echo "0x1" > /proc/isp/nr3d/enable 2>/dev/null
+  printf "0x%x\n" "${NIGHT_NR3D:-96}" > /proc/isp/nr3d/intensity 2>/dev/null
+  echo "0x1" > /proc/isp/drc/enable 2>/dev/null
+  printf "0x%x\n" "${NIGHT_DRC:-16}" > /proc/isp/drc/intensity 2>/dev/null
+}
+
+apply_general()
+{
+  [ -n "$ISP_FLIP" ] && [ -w /proc/isp/mirror-flip/mode ] && echo "$ISP_FLIP" > /proc/isp/mirror-flip/mode 2>/dev/null
+  [ -n "$ISP_HZ" ] && [ -w /proc/isp/ae/light-freqency-hz ] && echo "$ISP_HZ" > /proc/isp/ae/light-freqency-hz 2>/dev/null
+  if [ -n "$ISP_OSD" ] && [ -w /proc/isp/osd/0/enable ]; then
+    if [ "$ISP_OSD" = "0x1" ] || [ "$ISP_OSD" = "1" ]; then
+      [ -n "$ISP_OSD_TXT" ] && echo "$ISP_OSD_TXT" > /proc/isp/osd/0/txt 2>/dev/null
+      echo "0x1" > /proc/isp/osd/0/timestamp 2>/dev/null
+      echo "0x1" > /proc/isp/osd/0/enable 2>/dev/null
+    else
+      echo "0x0" > /proc/isp/osd/0/enable 2>/dev/null
+    fi
+  fi
+}
+
+apply_auto()
+{
+  LDR="$(gpio_aud read 2 2>/dev/null)"
+  if [ "$IR_MODE" = "night" ] || { [ "$IR_MODE" != "day" ] && [ "$LDR" = "0" ]; }; then
+    apply_night
+  else
+    apply_day
+  fi
+}
+
+case "${1:-auto}" in
+  day)     apply_day ;;
+  night)   apply_night ;;
+  general) apply_general ;;
+  auto)    apply_auto ;;
+  all)     apply_general; apply_auto ;;
+  *)
+    echo "Usage: $0 {day|night|general|auto|all}" >&2
+    exit 1
+    ;;
+esac
