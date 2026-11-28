@@ -31,11 +31,16 @@ Jan D.'s research was vital in preserving `FIRMWARE_660R.bin` and establishing t
 * Firmware file [`FIRMWARE_660R.bin`](FIRMWARE_660R.bin) located in this directory.
 * A paperclip or SIM ejector pin to press the Setup button.
 
+### Image integrity:
+* Size: `10234928` bytes
+* MD5: `12c424a07178dceedb4b05130f736757`
+* SHA-256: `733858ab906a550989897b20ff345c55a09e8824abe58a933fe1ace994a931e0`
+
 ### Procedure:
 
 1. **Storage Card Preparation:**
-   * Format the MicroSD card as **FAT32**.
-   * Copy `FIRMWARE_660R.bin` directly to the **root of the card** (do not place inside subdirectories).
+   * Easiest, from the repository root: `sudo ./prepare_sdcard.sh --recovery /dev/sdX`. It erases the card, creates one FAT32 partition, copies the image and verifies the copy.
+   * Manual alternative: format the MicroSD card as **FAT32** and copy `FIRMWARE_660R.bin` directly to the **root of the card** (do not place it inside a subdirectory).
 2. **Power Down the Camera:**
    * Disconnect the Micro-USB power cable from the device.
 3. **Insert the Storage Card:**

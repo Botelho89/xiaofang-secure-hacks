@@ -1,0 +1,105 @@
+# Engineering Journal
+
+A chronological record of what we discovered, why things are the way they are, and the dead ends we already explored. **Append only:** never rewrite old entries. If a later finding contradicts one, add a new entry that links back to it.
+
+Each entry has the same parts: **Finding** (what we learned), **Evidence** (how we know), **Consequence** (what we changed or decided), and **Refs** (commits, files, backlog IDs).
+
+Detailed write-ups live in the technical studies:
+[firmware & hardware](../technical/EMBEDDED_LINUX_FIRMWARE_STUDY.md) ·
+[audio](../technical/AUDIO_CALIBRATION_AND_QUALITY_STUDY.md) ·
+[image & night vision](../technical/IMAGE_QUALITY_AND_NIGHT_VISION_STUDY.md).
+
+---
+
+## 2026-10-31: Starting point: fang-hacks on stock 3.0.3.56
+
+* **Finding:** The camera runs stock firmware 3.0.3.56, which still executes `snx_autorun.sh` from the SD card. The hook is `/etc/hotplug/sdcard`, started by `mdev` for `mmcblk*`. The project started from a fang-hacks install on this unit.
+* **Evidence:** `/proc/1/root/etc/os-release` (`ISA_VERSION=3.0.3.56`), and `/etc/hotplug/sdcard` running `/media/$MDEV/snx_autorun.sh` for vfat, exfat and ntfs partitions.
+* **Consequence:** All 16 MB of SPI NOR were dumped first (MD5 in `stock_firmware/backup_flash_mtd/MD5SUMS`). The SD-card pivot became the only deployment method.
+* **Refs:** `e68b20d`, [BOOT_AND_MICROSD.md](../technical/BOOT_AND_MICROSD.md).
+
+## 2026-10-31: RTSP server builds need a 32-bit `time_t` and uClibc shims
+
+* **Finding:** The vendor libraries (`libsnx_isp`, `libsnx_vc`, `libsnx_audio`) were built against uClibc 0.9.33 with a 32-bit `time_t`. A modern Bootlin toolchain needs `ctype` and `secure_getenv` shims, `-std=gnu++98 -D_GLIBCXX_USE_CXX11_ABI=0`, and the 32-bit `time_t` layout.
+* **Consequence:** `build.sh` patches the toolchain header and links the shims in `compat.cpp`. The in-place header patch is still open as BUG-004.
+* **Refs:** `1537292`, [BUILD_INSTRUCTIONS.md](../../src/snx_rtsp_server/BUILD_INSTRUCTIONS.md).
+
+## 2026-10-31: The microphone boots muted
+
+* **Finding:** `snx_aud_sigma.ko` leaves the ADC muted with gain 0, which is why audio was silent (about -45.7 dB). Clients also need `a=rtpmap:8 PCMA/8000/1` in the SDP and RTP timestamps that advance by 800 ticks per 100 ms frame.
+* **Consequence:** Capture code calls `snx_audio_mic_vol_set(0, 18)` and `snx_audio_mic_vol_set_mute(0, 0)`. This is a permanent project rule (see `AGENTS.md`).
+* **Refs:** `f9fb95d`, `1d0e10c`, [audio study](../technical/AUDIO_CALIBRATION_AND_QUALITY_STUDY.md).
+
+## 2026-11-01: fang-hacks removed from the SD card, own init and web console
+
+* **Finding:** The fang-hacks runtime (unauthenticated CGI, `eval`, Telnet/FTP) was not worth hardening.
+* **Consequence:** It was replaced by our own `rcS`, `/etc/scripts/*` services, the SETUP button daemon (GPIO 2, AP/client toggle) and LED handling (`fang-led`). **What stayed behind:** the fang-hacks patches to the stock `/etc` in `mtd4` (see the 2026-11-28 entry).
+* **Refs:** `926abd3`, `3362fd9`, `f1c0518`, `ba3b86f`.
+
+## 2026-11-02: Night image: IR bounce-back and NR3D left at 0
+
+* **Finding:** With the camera flat on a table, the IR LEDs reflected off the surface and starved auto-exposure. The kernel enabled NR3D but left its intensity at 0, so low light was very noisy.
+* **Evidence:** Photo series in `docs/technical/images/qualidade_noturna/`, and `/proc/isp/nr3d/*`.
+* **Consequence:** Separate day and night ISP profiles (NR3D, DRC, gamma, AE offset) applied by the IR controller. Later centralized in `fang-isp-apply` (`0de438a`).
+* **Refs:** `5c90cf8`, `eae7a8e`, `5efb7ba`, [image study](../technical/IMAGE_QUALITY_AND_NIGHT_VISION_STUDY.md).
+
+## 2026-11-02: Snapshots without stopping the stream
+
+* **Finding:** The second hardware codec (`/dev/video2`) can produce JPEGs from the same ISP buffers while `/dev/video1` streams H.264.
+* **Consequence:** Snapshots are triggered inside `snx_rtsp_server` (SIGUSR1) instead of a separate process that had to stop the stream.
+* **Refs:** `6a03d9a`, `a19560b`.
+
+## 2026-11-02: Audio popping came from ALSA overruns and `dsnoop`
+
+* **Finding:** The pops were `-EPIPE` overruns, and the mains hum sat at 50/60/100/120 Hz. The `dsnoop` plugin added IPC cost on the ARM9.
+* **Consequence:** Direct `hw:0,0` 16-bit capture on a `SCHED_FIFO` thread, a 4th-order Butterworth high-pass at 220 Hz, +6.8 dB of gain with a soft limiter, and in-house G.711 encoding.
+* **Refs:** `8386b0d`, [audio study](../technical/AUDIO_CALIBRATION_AND_QUALITY_STUDY.md).
+
+## 2026-11-20: LIVE555 never reclaimed dropped clients
+
+* **Finding:** `reclamationTestSeconds = 0` disables the liveness timeout. In this LIVE555 version, closing TCP doesn't delete the session, so every vanished NVR client kept an encoder replica running forever.
+* **Consequence:** The default 65 s timeout is back on. HIL tier 7 checks that file descriptors return to their idle count.
+* **Refs:** `12f03a4`.
+
+## 2026-11-20: SC2135 tops out at 25 fps in 1080p
+
+* **Finding:** Asking for 30 fps left the ISP and the encoder out of step, and the GOP no longer matched the real cadence.
+* **Consequence:** 1080p is capped at 25 fps with GOP 25 (one I-frame per second).
+* **Refs:** `fb1aa27`.
+
+## 2026-11-20: The stock init respawns its own syslogd
+
+* **Finding:** PID 1 is the stock BusyBox init, outside our chroot. It respawns `syslogd -n -m 0` and `klogd -n` from the stock inittab. Because `/dev` is bind-mounted, the stock syslogd replaced our `/dev/log`. Bind-mounting over stock applets is not an option either: they are symlinks to `busybox`, so the bind would replace busybox itself.
+* **Consequence:** `rcS` waits for the stock syslogd and then restarts ours so it binds `/dev/log` last. The pivot never bind-mounts applets.
+* **Refs:** `462ef4c`.
+
+## 2026-11-20: Inline JavaScript let SSIDs run script
+
+* **Finding:** HTML-escaping isn't enough inside `onclick`, because the browser decodes entities before running the handler. A crafted SSID in a Wi-Fi scan executed script in the authenticated console.
+* **Consequence:** Untrusted values travel in `data-*` attributes. Diagnostic output is escaped.
+* **Refs:** `c95a6de`, `d29a28c`.
+
+## 2026-11-28: The dev unit is not a factory-stock camera
+
+* **Finding:** The fang-hacks install from October patched the stock `/etc/init.d/rcS` in `mtd4`, and those patches outlived its removal from the SD card. With `DISABLE_CLOUD=1`, the stock boot skips both `modprobe snx_wdt` and `iSC3S &`. **Our OS has only ever run on a camera where the vendor cloud app and the watchdog never start.** On a factory unit they would run alongside our chroot. Our `rcS` never calls `00-stop-cloud`, contrary to what the docs said.
+* **Evidence:** `diff /proc/1/root/etc/init.d/rcS~ /proc/1/root/etc/init.d/rcS` (`rcS~` is the pre-patch original); `/proc/1/root/etc/fang_hacks.cfg` is dated 2026-10-24 and `/etc/fang_hacks.sh` 2026-10-31.
+* **Consequence:** Opened BUG-001 (P0) and ANL-001/002. Added a validation warning to the README. Corrected the firmware study.
+* **Refs:** [BACKLOG BUG-001](BACKLOG.md#bug-001).
+
+## 2026-11-28: The stock side already auto-detects the image sensor
+
+* **Finding:** Before the pivot, the stock `/etc/init.d/videomdprob.sh` loads `snx_isp` with the sensor list from `/etc/firmware/sensor.list` and records the detected sensor. Our later `insmod snx_isp.ko sensor=sc2135` is therefore most likely a no-op.
+* **Evidence:** On the dev unit, `/proc/isp/sensor/name` and `sensor.list` both report `sc2135`.
+* **Consequence:** BUG-006 lowered to P2, pending ANL-005.
+
+## 2026-11-28: `mtd4` changes on its own; the other partitions don't
+
+* **Finding:** A fresh read-only dump with `backup_flash.sh` matches the 2026-10-31 backup for `mtd0`–`mtd3` and `mtd5`. Only `mtd4` (the stock writable JFFS2 `/etc`) differs.
+* **Consequence:** The docs now say "this project never writes flash" instead of "flash untouched", and explain that `mtd4` drifts because the stock firmware still boots first.
+* **Refs:** `backup_flash.sh`, [backup README](../../stock_firmware/backup_flash_mtd/README.md).
+
+## 2026-11-28: Usability review from a new user's point of view
+
+* **Finding:** `wifi.txt` was re-applied on every boot, which silently undid Wi-Fi changes made in the web console. The host-disk guard in `prepare_sdcard.sh` never matched LVM or NVMe roots. The Home Assistant examples used unauthenticated URLs although auth is on by default. The README had no "start here" path for non-technical users.
+* **Consequence:** One-shot `wifi.txt`, a rewritten provisioner (`--recovery` mode, dependency and whole-disk checks), `backup_flash.sh`, and the docs split into `user/`, `technical/` and `project/`.
+* **Refs:** BACKLOG closed items BUG-007 to BUG-010, TASK-001, TASK-002.

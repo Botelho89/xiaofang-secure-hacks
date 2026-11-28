@@ -118,9 +118,9 @@ flowchart TD
 | **Bootloader (`mtd0`)** | Proprietary Sonix U-Boot 2011.09. | **100% Stock** (untouched to ensure zero brick risk). |
 | **Linux Kernel (`mtd1`)** | Linux 2.6.35.12 with Sonix BSP hardware drivers. | **100% Stock** (drives `snx_isp`, `sc2135`, `snx_vc`). |
 | **Root Filesystem (`mtd2`)** | 7 MB CramFS with BusyBox and vendor daemons. | **100% Stock on flash**; vendor daemons neutralized at boot. |
-| **Cloud Daemons** | `/usr/bin/iSC3S/iSC3S` (TUTK P2P telemetry broker). | **Killed immediately** via `00-stop-cloud` script. |
+| **Cloud Daemons** | `/usr/bin/iSC3S/iSC3S` (TUTK P2P telemetry broker). | **Not started** on the validated unit, whose stock `/etc` (`mtd4`) was patched by an earlier fang-hacks install (`DISABLE_CLOUD=1`). `00-stop-cloud` exists but `rcS` does not call it yet, so on untouched factory firmware the cloud app can still start (see Project Status backlog). |
 | **Master Init (`/etc/init.d/rcS`)**| Initializes drivers and executes cloud client. | **Overlaid in chroot**: Loads drivers, configures ALSA, skips watchdog. |
-| **Local Init (`/etc/init.d/rc.local`)** | Basic hostname configuration. | **Patched**: Dispatches SD card pivot script. |
+| **Local Init (`/etc/init.d/rc.local`)** | Basic hostname configuration. | Unchanged by this project. On the validated unit, fang-hacks had added a call to `/etc/fang_hacks.sh`. The SD handoff itself comes from the stock hotplug hook below. |
 | **Hotplug Vector** | `/etc/hotplug/sdcard` executing `snx_autorun.sh`. | **Utilized**: Executes Stage 1 bootloader handoff to MicroSD. |
 | **Video Streaming** | Proprietary encrypted P2P stream to Mi Home app. | **RFC 2326 RTSP**: `snx_rtsp_server_auth` (Port 554) with Digest Auth. |
 | **Remote Access** | Unauthenticated Telnet and FTP daemons. | **Dropbear SSH** (Port 22); Telnet and FTP disabled by default. |
@@ -222,7 +222,7 @@ flowchart LR
 ```
 
 ### Phase 0: Full Partition Backup (COMPLETED & VERIFIED)
-- Preserved in [`stock_firmware/backup_flash_mtd/`](stock_firmware/backup_flash_mtd/).
+- Taken with [`backup_flash.sh`](../../backup_flash.sh) (read-only). The dumps are per-camera and git-ignored, see [`stock_firmware/backup_flash_mtd/`](../../stock_firmware/backup_flash_mtd/). The hashes below are from the maintainer's unit on 2026-10-31; `mtd4` drifts over time.
 - Cryptographic MD5 checksum verification:
   - `mtd0.bin` (768 KB): `da8e146b122a2f2b55ab4d0cf51ec20c`
   - `mtd1.bin` (3 MB): `1a7a8a614f53ca075d42d1afd5520825`
@@ -252,12 +252,10 @@ flowchart LR
 
 ```text
 xiaofang-secure-hacks/
-├── docs/                        # Technical documentation, architectural studies & guides
-│   ├── AUDIO_CALIBRATION_AND_QUALITY_STUDY.md
-│   ├── EMBEDDED_LINUX_FIRMWARE_STUDY.md
-│   ├── GETTING_STARTED_FROM_SCRATCH.md
-│   ├── IMAGE_QUALITY_AND_NIGHT_VISION_STUDY.md
-│   └── MICROSD_INSTALLATION_GUIDE.md
+├── docs/
+│   ├── user/INSTALL.md
+│   ├── technical/ (ARCHITECTURE, BOOT_AND_MICROSD, CONTRIBUTING, *_STUDY.md)
+│   └── project/ (STATUS, BACKLOG, JOURNAL)
 │
 ├── stock_firmware/              # Untouched vendor factory artifacts
 │   ├── backup_flash_mtd/        # Bit-by-bit raw flash dumps (mtd0..mtd5, MD5SUMS)
