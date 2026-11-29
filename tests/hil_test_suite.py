@@ -505,7 +505,51 @@ def test_tier5_web_and_snapshot():
         dt = (time.time() - t0) * 1000
         record_test("Snapshot CGI JPEG Marker Integrity", "Tier 5", False, str(e), dt)
 
-    # 5.5 Security Fuzzing & Input Sanitization
+    # 5.6 Firmware Update Endpoint Security & Status
+    t0 = time.time()
+    try:
+        req = urllib.request.Request(f"{BASE_HTTP}/cgi-bin/update?action=verify", data=b"test", method="POST")
+        with urllib.request.urlopen(req, timeout=4) as resp:
+            dt = (time.time() - t0) * 1000
+            record_test("Update CGI Unauthenticated Rejection (401)", "Tier 5", False,
+                        f"Expected HTTP 401, got {resp.getcode()}", dt)
+    except urllib.error.HTTPError as e:
+        dt = (time.time() - t0) * 1000
+        record_test("Update CGI Unauthenticated Rejection (401)", "Tier 5", e.code == 401,
+                    f"Unauthenticated update POST rejected with HTTP {e.code}", dt)
+    except Exception as e:
+        dt = (time.time() - t0) * 1000
+        record_test("Update CGI Unauthenticated Rejection (401)", "Tier 5", False, str(e), dt)
+
+    t0 = time.time()
+    try:
+        req = urllib.request.Request(f"{BASE_HTTP}/cgi-bin/update?action=verify&csrf=invalid", data=b"test", method="POST")
+        with opener.open(req, timeout=4) as resp:
+            dt = (time.time() - t0) * 1000
+            record_test("Update CGI Invalid CSRF Rejection (403)", "Tier 5", False,
+                        f"Expected HTTP 403, got {resp.getcode()}", dt)
+    except urllib.error.HTTPError as e:
+        dt = (time.time() - t0) * 1000
+        record_test("Update CGI Invalid CSRF Rejection (403)", "Tier 5", e.code == 403,
+                    f"Invalid CSRF update POST rejected with HTTP {e.code}", dt)
+    except Exception as e:
+        dt = (time.time() - t0) * 1000
+        record_test("Update CGI Invalid CSRF Rejection (403)", "Tier 5", False, str(e), dt)
+
+    t0 = time.time()
+    try:
+        req = urllib.request.Request(f"{BASE_HTTP}/cgi-bin/update?action=status")
+        with opener.open(req, timeout=4) as resp:
+            body = json.loads(resp.read().decode(errors="ignore"))
+            dt = (time.time() - t0) * 1000
+            passed = (resp.getcode() == 200) and (body.get("ok") is True)
+            record_test("Update CGI Authenticated Status (GET)", "Tier 5", passed,
+                        f"HTTP {resp.getcode()} JSON ok={body.get('ok')}", dt)
+    except Exception as e:
+        dt = (time.time() - t0) * 1000
+        record_test("Update CGI Authenticated Status (GET)", "Tier 5", False, str(e), dt)
+
+    # 5.7 Security Fuzzing & Input Sanitization
     fuzz_payloads = [
         (";cat /etc/passwd", "Semicolon shell injection"),
         ("|id", "Pipe shell injection"),

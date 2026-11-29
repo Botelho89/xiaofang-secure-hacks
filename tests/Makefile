@@ -28,6 +28,9 @@ run: all
 		cp $$t "$$tmp/" && "$$tmp/$$(basename $$t)" || exit 1; \
 	done
 	@echo ""
+	@echo ">>> Running ./test_update.sh..."
+	@./test_update.sh
+	@echo ""
 	@echo "=========================================================="
 	@echo " [ALL TESTS PASSED] All unit tests completed successfully!"
 	@echo "=========================================================="
