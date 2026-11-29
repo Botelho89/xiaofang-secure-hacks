@@ -175,8 +175,12 @@ It copies every flash partition (`mtd0`–`mtd5`) over SSH, checks each copy aga
 
 * **Reboot:** use **Reboot Camera** on the **System** page, or `ssh root@<CAMERA_IP> 'sync && reboot -f'`. A plain `reboot` hangs on this hardware.
 * **Go back to stock:** unplug the camera and remove the card, or delete `ENABLE_CUSTOM_BOOT` from the `FANG_BOOT` partition.
-* **Update to a newer version of this project:** `git pull`, then run `prepare_sdcard.sh` again. **This erases the card**, including your passwords and camera settings, so write them down first.
-* **Replace a worn-out card:** run `prepare_sdcard.sh` on a new card. No downloads are needed.
+* **Update to a newer version (recommended, keeps settings):**
+  1. Build a release archive (`make release` -> `build/releases/xiaofang-os-<version>.tar.gz`) or download a release `.tar.gz`.
+  2. Open the **System** tab in the web console (`http://<CAMERA_IP>/cgi-bin/system`) -> **Firmware Update (MicroSD)**.
+  3. Select the `.tar.gz` file, click **Verify Package** to run a dry-run checksum and syntax check, then click **Install Update** (or push from a PC with `./scripts/deploy_update.sh build/releases/xiaofang-os-*.tar.gz <CAMERA_IP>`).
+  4. Your Wi-Fi credentials, passwords, and camera ISP settings are preserved automatically, SPI NOR flash is never written, and a **Rollback** button appears if you ever want to restore the previous version. Userland updates restart only the affected services without rebooting; if boot or network scripts changed, power-cycle the camera when convenient to apply them.
+* **Re-image a worn-out or lost card:** run `prepare_sdcard.sh` on a new card. No downloads are needed.
 
 ---
 

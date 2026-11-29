@@ -258,3 +258,19 @@ Legacy community hacks (such as original `fang-hacks` from 2016) suffered from s
    * The vendored LIVE555 (2014.07.04) only checked credentials on DESCRIBE, so a client could skip it and SETUP/PLAY the stream without a password (BUG-013, found 2026-11-28). It is patched to authenticate SETUP and every in-session command (PLAY, PAUSE, TEARDOWN, GET/SET_PARAMETER). HIL Tier 4 checks that an unauthenticated SETUP gets `401`.
 5. **Closing Insecure Ports:**
    * Unauthenticated Telnet (port 23) and anonymous FTP (port 21) are stopped and disabled in favor of encrypted SSH (`dropbear`, port 22).
+
+---
+
+## 8. MicroSD Firmware Update Pipeline
+
+To update userland and boot scripts on an already provisioned MicroSD card without erasing user settings or touching SPI NOR (`/dev/mtd*`):
+
+1. **Release packaging ([`scripts/build_release.sh`](../../scripts/build_release.sh), `make release`):**
+   * Validates shell syntax (`sh -n`) and ARMv5 stripped ELF headers, stamps `rootfs/etc/os-release`, generates deterministic `SHA1SUMS` (BusyBox 1.22 provides `sha1sum`, not `sha256sum`) and `MANIFEST` (`FORMAT=1`, `VERSION`, `ARCH=armv5tejl`), and packs `build/releases/xiaofang-os-<version>.tar.gz` in `ustar` format.
+   * Excludes all user configuration/secret files (`camera.conf`, `wpa_supplicant.conf`, `fang_web.conf`, `fang_hacks.cfg`, `hostapd.conf`, `hostname`, `TZ`, `resolv.conf`, `passwd`, `shadow`, `dropbear/*`) and static base libraries/modules.
+2. **On-camera transactional installer ([`/usr/bin/fang-update`](../../custom_os/rootfs_overlay/usr/bin/fang-update)):**
+   * Supports `verify`, `apply`, `rollback`, and `status` with a `/tmp/fang-update.lock` mutex and a 10 MB size cap.
+   * Rejects non-regular/non-directory tar entries (`tar -tvzf` type check + `" -> "` hardlink check), path traversals (`..`, leading `/`, `*//*`, whitespace), protected/pseudo-FS paths (`is_protected_path` run both pre- and post-extraction), incomplete `SHA1SUMS` sets, and `sh -n` failures.
+   * Backs up overwritten targets and records new files under `/var/updates/backup/prev/` before atomically installing `.new` -> MD5 check -> `mv -f`. Restarts only affected userland services via `nohup` without rebooting (never touching `01-network`, `11-dropbear`, or `httpd`).
+3. **Web Console & CLI deployment ([`/www/cgi-bin/update`](../../custom_os/rootfs_overlay/www/cgi-bin/update), [`scripts/deploy_update.sh`](../../scripts/deploy_update.sh)):**
+   * `/cgi-bin/update` bypasses `func.cgi`'s `parse_params`, enforces session cookie + query-string CSRF + 8-digit `Content-Length` bounds, streams raw binary `POST` bodies directly to disk, and returns JSON consumed by the **Firmware Update (MicroSD)** card in `/cgi-bin/system`.
