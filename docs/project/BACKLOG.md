@@ -25,7 +25,6 @@ The single list of everything that is known to be broken, unfinished or not yet 
 | [TASK-012](#task-012) | P1 | Persist boot diagnostics (USB/Wi-Fi kernel messages) to the FAT32 partition | Open |
 | [TASK-001](#task-001) | P0 | Validate `prepare_sdcard.sh` on a real card (install and `--recovery`) | Open |
 | [ANL-002](#anl-002) | P1 | Which stock services listen on a factory-stock unit (Telnet, boa, FTP)? | Open |
-| [TASK-003](#task-003) | P1 | Push local commits to `origin/master` | Open |
 | [TASK-004](#task-004) | P1 | Rotate default passwords on the dev unit | Open |
 | [ANL-003](#anl-003) | P2 | Which partitions does the `FIRMWARE_660R.bin` downgrade rewrite? | Open |
 | [ANL-004](#anl-004) | P2 | Can the Mi Home app still pair a XiaoFang today? | Open |
@@ -125,11 +124,6 @@ The 2026-11-28 rewrite (dependency check, whole-disk check, host-disk guard that
 
 On the dev unit, ports 21, 23 and 2323 are closed. On a factory unit, the stock firmware may run Telnet (root / `ismart12`), FTP and the `boa` web server. Find out what listens, and whether a stock `boa` started by `iSC3S` can win port 80 before our `httpd` does. Feeds into BUG-001.
 
-<a id="task-003"></a>
-### TASK-003: Push local commits
-
-`git push origin master` once the current work is committed and reviewed.
-
 <a id="task-004"></a>
 ### TASK-004: Rotate default passwords on the dev unit
 
@@ -224,6 +218,7 @@ Each hardware snapshot allocates about 3.1 MB of contiguous DMA memory. Watch fo
 
 | ID | Closed | Title | Commit / notes |
 | :--- | :--- | :--- | :--- |
+| TASK-003 | 2026-11-28 | Push local commits to `origin/master` | Pushed by the maintainer up to `388b7a2` |
 | BUG-013 | 2026-11-28 | **Security:** the RTSP stream could be played without a password. LIVE555 2014 authenticated only DESCRIBE, so a raw SETUP + PLAY streamed with no credentials | `XIAOFANG PATCH` in `RTSPServer.cpp` authenticates SETUP and all in-session commands. Verified on the dev unit: unauthenticated SETUP, PLAY, GET_PARAMETER and TEARDOWN all get 401; new HIL Tier 4 test. See the [journal](JOURNAL.md#2026-11-28-bug-012-and-bug-013-fixed-deployed-with-a-reviewer-gate) |
 | BUG-012 | 2026-11-28 | 3 clients + a snapshot burst exceeded the camera's ~7.5 Mbit/s uplink and CPU; slow clients hung forever | Max 2 streaming clients (`-C`, extra ones get 453, slot freed when the connection closes). Slow clients are disconnected instead of abandoned, with a 128 KB TCP send buffer. At most one hardware snapshot every 5 s (server + `snapshot.cgi`, whose window never worked because BusyBox has no `stat`). Tier 7 redefined. HIL 48/48. Snapshot thread split deferred as TASK-013 |
 | TASK-002 | 2026-11-28 | Deploy the one-shot `wifi.txt` `pivot_boot.sh` to the dev unit | MD5 parity restored (`1e56dd1b…`). On hardware, `wifi.txt` was applied once and deleted, and the next boot kept the config. HIL 44/46: both failures are BUG-012, unrelated. The deploy reboot caused the [incident](JOURNAL.md#2026-11-28-incident-remote-reboot-left-the-camera-offline-until-a-power-cycle) |

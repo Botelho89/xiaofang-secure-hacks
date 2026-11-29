@@ -19,15 +19,16 @@ Make the project installable by other people with **factory-stock** cameras, not
 * **Incident:** the remote `reboot -f` used for the deploy left the camera without Wi-Fi (`wlan0` missing) until the user power-cycled it. Post-mortem in the [journal](JOURNAL.md#2026-11-28-incident-remote-reboot-left-the-camera-offline-until-a-power-cycle). This led to **BUG-011**, ANL-006 and TASK-012, a mandatory **critical change protocol** in `AGENTS.md`, and the read-only `embedded-reviewer` agent.
 * HIL after the incident: **44/46**. The two failures are a multi-client RTSP regression (**BUG-012**).
 * Incident docs, reviewer agent and protocol committed (`6498ba9`) and pushed.
-* **BUG-012 fixed** (2-client limit, 5 s snapshot limit, slow clients disconnected) and **BUG-013 fixed** (the stream was playable without a password). Reviewed by `embedded-reviewer` (NO-GO → fix → GO WITH CONDITIONS), deployed without a reboot, **HIL 48/48**, parity OK. Not committed yet.
+* **BUG-012 fixed** (2-client limit, 5 s snapshot limit, slow clients disconnected) and **BUG-013 fixed** (the stream was playable without a password). Reviewed by `embedded-reviewer` (NO-GO → fix → GO WITH CONDITIONS), deployed without a reboot, **HIL 48/48**, parity OK. Committed as `b8286fd` (BUG-013, security) and `388b7a2` (BUG-012, includes the rebuilt overlay binary) and pushed. TASK-003 closed.
+* End of session: working tree clean, `master` = `origin/master`, the camera runs exactly what is committed. Nothing pending deploy.
 
 ## Next steps (in order)
 
-1. **Commit** the BUG-012/013 work (source, LIVE555 patches, overlay binary, tests, docs). The camera already runs it.
-2. **[TASK-014](BACKLOG.md#task-014):** check the RTSP auth change with VLC, go2rtc, Home Assistant and Frigate.
-3. **[BUG-011](BACKLOG.md#bug-011) + [TASK-012](BACKLOG.md#task-012):** boot diagnostics on FAT32, then Wi-Fi recovery in `01-network`. Both are critical changes: reviewer first, and reboot only with the user next to the camera.
-4. **[TASK-001](BACKLOG.md#task-001):** run `prepare_sdcard.sh` (both modes) on a real card.
-5. **[BUG-001](BACKLOG.md#bug-001) / [ANL-001](BACKLOG.md#anl-001):** get access to a factory-stock camera.
+1. **[TASK-014](BACKLOG.md#task-014):** play the stream with VLC, go2rtc, Home Assistant and Frigate. Confirm that each one authenticates SETUP/PLAY, that GET_PARAMETER keep-alives and TEARDOWN get 200, and that a 3rd client gets 453 without breaking the other two. No camera change needed (not critical).
+2. **[BUG-011](BACKLOG.md#bug-011) + [TASK-012](BACKLOG.md#task-012):** boot diagnostics on FAT32, then Wi-Fi recovery in `01-network`. Both are critical changes: reviewer first, and reboot only with the user next to the camera.
+3. **[TASK-001](BACKLOG.md#task-001):** run `prepare_sdcard.sh` (both modes) on a real card.
+4. **[BUG-001](BACKLOG.md#bug-001) / [ANL-001](BACKLOG.md#anl-001):** get access to a factory-stock camera.
+5. Lower priority: [BUG-014](BACKLOG.md#bug-014) (rejected SETUP leaves a 65 s session), [TASK-013](BACKLOG.md#task-013) (snapshot thread split).
 
 ## Blockers
 
@@ -47,7 +48,7 @@ Make the project installable by other people with **factory-stock** cameras, not
 
 ### Verification baseline
 
-**Latest run (2026-11-28, after the BUG-012/013 deploy): 48/48** (adds the BUG-013 auth test and the client-limit test; Tier 7 now uses 2 clients). The details below are from the earlier 46/46 run.
+**Latest run (2026-11-28, after the BUG-012/013 deploy): 48/48** in 151.6 s (adds the BUG-013 auth test and the client-limit test). Tier 7 now: 2 clients ~11 s each, client #3 refused with 453, 20/20 snapshots with 3 hardware captures in 15 s, net RAM delta 88 KB with 0 zombies, abandoned session reclaimed (`fds 7 -> 11 -> 7`). The tier details below are from the earlier 46/46 run; Tier 7 there used 3 clients and is superseded.
 
 * **Host Unit Tests (`make test`):** **3/3 PASSED** (`test_alaw` 65,536-input ITU-T verification, `test_dsp_filter` 4th-order Butterworth HPF, `test_h264_sps` SDP/SPS parsing).
 * **HIL Qualification Suite (`make hil_test` against `192.168.10.110`):** **46/46 PASSED (100.0%)** in `161.46s` across all 7 tiers:
