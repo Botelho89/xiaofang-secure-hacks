@@ -143,6 +143,12 @@ if [ -f /etc/os-release ]; then
 fi
 [ -z "$FW_VER" ] && [ -f /etc/version ] && FW_VER="$(cat /etc/version 2>/dev/null)"
 [ -z "$FW_VER" ] && FW_VER="1.0 (3.0.3.56)"
+UPD_ROLLBACK_FROM=""
+UPD_ROLLBACK_TS=""
+if [ -f /var/updates/backup/prev/META ]; then
+  UPD_ROLLBACK_FROM="$(awk -F= '$1 == "FROM_VERSION" { print substr($0, 14); exit }' /var/updates/backup/prev/META 2>/dev/null)"
+  UPD_ROLLBACK_TS="$(awk -F= '$1 == "TIMESTAMP" { print substr($0, 11); exit }' /var/updates/backup/prev/META 2>/dev/null)"
+fi
 KERNEL="$(uname -r)"
 UPTIME_STR="$(uptime_human)"
 LOAD_AVG="$(awk '{print $1" · "$2" · "$3}' /proc/loadavg)"
@@ -269,6 +275,83 @@ ${TZ_OPTIONS}
     </details>
   </div>
 </div>
+
+<div class="card" id="update-card" data-csrf="${CSRF_TOKEN}">
+  <div class="card-header">
+    <div class="card-title">Firmware Update (MicroSD)</div>
+    $( [ -n "$UPD_ROLLBACK_FROM" ] && echo "<span class='badge badge-muted'>Backup: $(html_escape "$UPD_ROLLBACK_FROM")</span>" || echo "<span class='badge badge-success'>MicroSD Safe</span>" )
+  </div>
+  <div class="form-row" style="align-items:end;">
+    <div>
+      <label for="upd-file">Update package (<code>xiaofang-os-*.tar.gz</code>)</label>
+      <input type="file" id="upd-file" accept=".tar.gz,.tgz,application/gzip" style="width:100%;background:var(--bg-card-alt);border:1px solid var(--border);color:var(--text);padding:0.45rem 0.65rem;border-radius:8px;font-size:0.85rem;">
+    </div>
+    <div class="btn-row">
+      <button type="button" class="btn btn-secondary btn-sm" onclick="runFwUpdate('verify', this)">Verify Package</button>
+      <button type="button" class="btn btn-sm" onclick="runFwUpdate('apply', this)">Install Update</button>
+      $( [ -n "$UPD_ROLLBACK_FROM" ] && echo "<button type='button' class='btn btn-danger btn-sm' onclick=\"runFwUpdate('rollback', this)\">Rollback to $(html_escape "$UPD_ROLLBACK_FROM")</button>" )
+    </div>
+  </div>
+  <div class="hint">Installed: <code>$(html_escape "$FW_VER")</code>$( [ -n "$UPD_ROLLBACK_TS" ] && echo " &bull; Last backup: $(html_escape "$UPD_ROLLBACK_TS")" ). User configs (Wi-Fi, passwords, ISP profiles) are preserved; SPI NOR flash is never written. Boot-chain changes take effect on the next power cycle.</div>
+  <div id="upd-status" style="display:none;margin-top:0.85rem;"></div>
+  <pre class="codebox wrap" id="upd-log" style="display:none;margin-top:0.6rem;"></pre>
+</div>
+<script>
+function runFwUpdate(action, btn) {
+  var card = document.getElementById("update-card");
+  var csrf = card ? card.dataset.csrf : "";
+  var fileInput = document.getElementById("upd-file");
+  var statusBox = document.getElementById("upd-status");
+  var logBox = document.getElementById("upd-log");
+  var body = null;
+  if (action === "verify" || action === "apply") {
+    if (!fileInput || !fileInput.files || !fileInput.files.length) {
+      statusBox.style.display = "block";
+      statusBox.className = "alert alert-warn";
+      statusBox.innerText = "Select a xiaofang-os-*.tar.gz package first.";
+      return;
+    }
+    body = fileInput.files[0];
+    if (action === "apply" && !confirm("Install firmware update '" + body.name + "' onto the MicroSD card?")) {
+      return;
+    }
+  } else if (action === "rollback") {
+    if (!confirm("Restore previous firmware files from MicroSD backup?")) {
+      return;
+    }
+  }
+  var origText = btn.innerText;
+  btn.disabled = true;
+  btn.innerText = (action === "verify") ? "Verifying..." : (action === "apply" ? "Installing..." : "Rolling back...");
+  statusBox.style.display = "block";
+  statusBox.className = "alert alert-warn";
+  statusBox.innerText = "Uploading and running fang-update " + action + "...";
+  logBox.style.display = "none";
+
+  var url = "/cgi-bin/update?action=" + encodeURIComponent(action) + "&csrf=" + encodeURIComponent(csrf);
+  var opts = { method: "POST", credentials: "same-origin" };
+  if (body) {
+    opts.headers = { "Content-Type": "application/octet-stream" };
+    opts.body = body;
+  }
+  fetch(url, opts)
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+      statusBox.className = data.ok ? "alert alert-success" : "alert alert-danger";
+      statusBox.innerText = data.ok ? ("Operation '" + action + "' completed successfully.") : ("Operation '" + action + "' failed.");
+      logBox.style.display = "block";
+      logBox.innerText = data.output || "";
+    })
+    .catch(function(err) {
+      statusBox.className = "alert alert-danger";
+      statusBox.innerText = "Request error: " + err;
+    })
+    .finally(function() {
+      btn.disabled = false;
+      btn.innerText = origText;
+    });
+}
+</script>
 
 <div class="card">
   <div class="card-header">

@@ -1,0 +1,120 @@
+#!/bin/sh
+# ==============================================================================
+# update - Firmware update upload and status CGI endpoint (MicroSD only)
+# ==============================================================================
+# Note: Never call func.cgi's parse_params/require_auth here because binary
+# upload POST bodies can be several megabytes and must stream to disk.
+. ./func.cgi
+
+F_action=""
+F_csrf=""
+old_ifs="$IFS"
+IFS='&'
+for pair in $QUERY_STRING; do
+  IFS="$old_ifs"
+  [ -z "$pair" ] && continue
+  k="${pair%%=*}"
+  v=""
+  [ "$k" != "$pair" ] && v="${pair#*=}"
+  case "$k" in
+    action) F_action="$(printf '%s' "$v" | sed 's/[^a-zA-Z0-9_-]//g')" ;;
+    csrf)   F_csrf="$(printf '%s' "$v" | sed 's/[^a-zA-Z0-9_-]//g')" ;;
+  esac
+done
+IFS="$old_ifs"
+
+json_escape()
+{
+  printf '%s' "$1" | awk '{
+    gsub(/\\/, "&&")
+    gsub(/"/, "\\\"")
+    gsub(/\r/, "")
+    gsub(/\t/, "\\t")
+    gsub(/[\001-\010\013-\037]/, "")
+    if (NR > 1) printf "\\n"
+    printf "%s", $0
+  }'
+}
+
+json_reply()
+{
+  local http_status="$1"
+  local ok_bool="$2"
+  local msg="$3"
+  local esc
+  esc="$(json_escape "$msg")"
+  echo "Status: ${http_status}"
+  echo "Content-Type: application/json; charset=utf-8"
+  echo "Cache-Control: no-store, no-cache, must-revalidate"
+  echo ""
+  printf '{"ok":%s,"output":"%s"}\n' "$ok_bool" "$esc"
+  exit 0
+}
+
+if ! check_session; then
+  json_reply "401 Unauthorized" "false" "Authentication required."
+fi
+
+[ -z "$F_action" ] && F_action="status"
+
+if [ "$F_action" = "status" ]; then
+  OUT="$(/usr/bin/fang-update status 2>&1)"
+  RC=$?
+  if [ "$RC" = "0" ]; then
+    json_reply "200 OK" "true" "$OUT"
+  else
+    json_reply "500 Internal Server Error" "false" "$OUT"
+  fi
+fi
+
+if [ "$REQUEST_METHOD" != "POST" ]; then
+  json_reply "405 Method Not Allowed" "false" "POST method required."
+fi
+
+if [ -z "$F_csrf" ] || [ "$F_csrf" != "$CSRF_TOKEN" ]; then
+  json_reply "403 Forbidden" "false" "Invalid CSRF security token."
+fi
+
+case "$F_action" in
+  verify|apply)
+    # Cap digit length at 8 so 32-bit strtol cannot overflow on huge Content-Length headers
+    if ! printf '%s' "$CONTENT_LENGTH" | grep -qE '^[0-9]{1,8}$'; then
+      json_reply "400 Bad Request" "false" "Missing or invalid Content-Length."
+    fi
+    if [ "$CONTENT_LENGTH" -le 0 ] || [ "$CONTENT_LENGTH" -gt 10485760 ] 2>/dev/null; then
+      json_reply "413 Payload Too Large" "false" "Package size out of bounds (1 B .. 10 MB)."
+    fi
+
+    mkdir -p /var/updates 2>/dev/null
+    UPFILE="/var/updates/upload.$$.tar.gz"
+    trap 'rm -f "$UPFILE" 2>/dev/null' EXIT INT TERM
+
+    cat > "$UPFILE"
+    GOT_BYTES="$(wc -c < "$UPFILE" 2>/dev/null | tr -d ' ')"
+    if [ "$GOT_BYTES" != "$CONTENT_LENGTH" ]; then
+      rm -f "$UPFILE"
+      json_reply "400 Bad Request" "false" "Upload incomplete (received ${GOT_BYTES:-0} of ${CONTENT_LENGTH} bytes)."
+    fi
+
+    OUT="$(/usr/bin/fang-update "$F_action" "$UPFILE" 2>&1)"
+    RC=$?
+    rm -f "$UPFILE"
+    if [ "$RC" = "0" ]; then
+      json_reply "200 OK" "true" "$OUT"
+    else
+      json_reply "400 Bad Request" "false" "$OUT"
+    fi
+    ;;
+  rollback)
+    OUT="$(/usr/bin/fang-update rollback 2>&1)"
+    RC=$?
+    if [ "$RC" = "0" ]; then
+      json_reply "200 OK" "true" "$OUT"
+    else
+      json_reply "400 Bad Request" "false" "$OUT"
+    fi
+    ;;
+  *)
+    json_reply "400 Bad Request" "false" "Unsupported action."
+    ;;
+esac

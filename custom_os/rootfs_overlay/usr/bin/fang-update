@@ -1,0 +1,653 @@
+#!/bin/sh
+# ==============================================================================
+# fang-update - Transactional MicroSD OS Updater with Rollback (Sonix SN98600)
+# ==============================================================================
+# Installs verified xiaofang-os-<version>.tar.gz packages strictly onto the
+# MicroSD rootfs (and optional FAT32 snx_autorun.sh), preserving all user
+# configuration files and never writing internal SPI NOR flash (/dev/mtd*).
+# ==============================================================================
+
+ROOT_PREFIX="${ROOT_PREFIX:-}"
+BOOT_P1_DIR="${BOOT_P1_DIR:-/proc/1/root/media/mmcblk0p1}"
+UPDATE_BASE="${ROOT_PREFIX}/var/updates"
+BACKUP_DIR="${UPDATE_BASE}/backup/prev"
+HISTORY_LOG="${UPDATE_BASE}/history.log"
+LOCK_DIR="${ROOT_PREFIX}/tmp/fang-update.lock"
+MAX_SIZE_BYTES=10485760
+
+STAGE=""
+LOCK_HELD=0
+MAN_VERSION=""
+
+cleanup() {
+    if [ -n "$STAGE" ] && [ -d "$STAGE" ]; then
+        rm -rf "$STAGE" 2>/dev/null || true
+    fi
+    if [ "$LOCK_HELD" = "1" ] && [ -d "$LOCK_DIR" ]; then
+        rmdir "$LOCK_DIR" 2>/dev/null || true
+    fi
+}
+trap cleanup EXIT INT TERM
+
+acquire_lock() {
+    mkdir -p "${ROOT_PREFIX}/tmp" "$UPDATE_BASE" 2>/dev/null || true
+    if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+        echo "ERROR: another fang-update operation is already running ($LOCK_DIR)" >&2
+        return 1
+    fi
+    LOCK_HELD=1
+    return 0
+}
+
+current_version() {
+    local rel="${ROOT_PREFIX}/etc/os-release"
+    local v=""
+    if [ -f "$rel" ]; then
+        v="$(sed -n 's/^VERSION_ID="\([^"]*\)"/\1/p' "$rel" 2>/dev/null | head -n 1)"
+        [ -z "$v" ] && v="$(sed -n 's/^VERSION="\([^"]*\)"/\1/p' "$rel" 2>/dev/null | head -n 1)"
+    fi
+    [ -z "$v" ] && v="unknown"
+    printf '%s' "$v"
+}
+
+manifest_field() {
+    local file="$1"
+    local key="$2"
+    awk -F= -v k="$key" '$1 == k { print substr($0, length(k) + 2); exit }' "$file"
+}
+
+target_for_rel() {
+    local rel="$1"
+    case "$rel" in
+        rootfs/*)
+            printf '%s/%s' "$ROOT_PREFIX" "${rel#rootfs/}"
+            ;;
+        boot/pivot_boot.sh)
+            printf '%s/pivot_boot.sh' "$ROOT_PREFIX"
+            ;;
+        boot/snx_autorun.sh)
+            printf '%s/snx_autorun.sh' "$BOOT_P1_DIR"
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
+mode_for_rel() {
+    local rel="$1"
+    local dst="$2"
+    case "$rel" in
+        rootfs/etc/scripts/10-telnetd|rootfs/etc/scripts/12-ftpd)
+            if [ -x "$dst" ]; then
+                echo "755"
+            else
+                echo "644"
+            fi
+            ;;
+        rootfs/etc/init.d/rcS|rootfs/etc/scripts/*|rootfs/usr/bin/*|boot/pivot_boot.sh|boot/snx_autorun.sh)
+            echo "755"
+            ;;
+        rootfs/www/cgi-bin/index.html|rootfs/www/index.html)
+            echo "644"
+            ;;
+        rootfs/www/cgi-bin/*)
+            echo "755"
+            ;;
+        *)
+            echo "644"
+            ;;
+    esac
+}
+
+atomic_install_file() {
+    local src="$1"
+    local dst="$2"
+    local mode="$3"
+    local dir
+    dir="$(dirname "$dst")"
+    mkdir -p "$dir" || return 1
+
+    local src_md5 dst_md5
+    src_md5="$(md5sum "$src" | awk '{print $1}')"
+    cp "$src" "${dst}.new" || { rm -f "${dst}.new"; return 1; }
+    case "$dst" in
+        "${BOOT_P1_DIR}/"*)
+            chmod "$mode" "${dst}.new" 2>/dev/null || true
+            ;;
+        *)
+            chmod "$mode" "${dst}.new" || { rm -f "${dst}.new"; return 1; }
+            if [ "$(id -u)" = "0" ]; then
+                chown 0:0 "${dst}.new" 2>/dev/null || true
+            fi
+            ;;
+    esac
+    dst_md5="$(md5sum "${dst}.new" | awk '{print $1}')"
+    if [ "$src_md5" != "$dst_md5" ]; then
+        echo "ERROR: MD5 verification failed for ${dst}.new" >&2
+        rm -f "${dst}.new"
+        return 1
+    fi
+    mv -f "${dst}.new" "$dst" || { rm -f "${dst}.new"; return 1; }
+    return 0
+}
+
+is_protected_path() {
+    local rel="$1"
+    case "$rel" in
+        rootfs/etc/camera.conf|\
+        rootfs/etc/wpa_supplicant.conf|\
+        rootfs/etc/fang_web.conf|\
+        rootfs/etc/fang_hacks.cfg|\
+        rootfs/etc/fang_led.conf|\
+        rootfs/etc/hostapd.conf|\
+        rootfs/etc/hostname|\
+        rootfs/etc/TZ|\
+        rootfs/etc/resolv.conf|\
+        rootfs/etc/passwd|\
+        rootfs/etc/shadow|\
+        rootfs/etc/dropbear|rootfs/etc/dropbear/*|\
+        rootfs/bin|rootfs/bin/*|\
+        rootfs/sbin|rootfs/sbin/*|\
+        rootfs/lib|rootfs/lib/*|\
+        rootfs/usr/lib|rootfs/usr/lib/*|\
+        rootfs/dev|rootfs/dev/*|\
+        rootfs/proc|rootfs/proc/*|\
+        rootfs/sys|rootfs/sys/*|\
+        rootfs/tmp|rootfs/tmp/*|\
+        rootfs/var|rootfs/var/*|\
+        rootfs/media|rootfs/media/*|\
+        rootfs/mnt|rootfs/mnt/*|\
+        rootfs/rom|rootfs/rom/*|\
+        rootfs/root|rootfs/root/*)
+            return 0
+            ;;
+    esac
+    return 1
+}
+
+validate_archive() {
+    local pkg="$1"
+    if [ ! -f "$pkg" ]; then
+        echo "ERROR: package not found: $pkg" >&2
+        return 1
+    fi
+
+    local sz
+    sz="$(wc -c < "$pkg" | tr -d ' ')"
+    if [ -z "$sz" ] || [ "$sz" -le 0 ] || [ "$sz" -gt "$MAX_SIZE_BYTES" ]; then
+        echo "ERROR: invalid package size ($sz bytes, max $MAX_SIZE_BYTES)" >&2
+        return 1
+    fi
+
+    # Reject anything other than regular files (-) and directories (d), plus hardlinks (" -> " in -tv output)
+    if ! tar -tvzf "$pkg" 2>/dev/null | awk '
+        NF == 0 { next }
+        {
+            c = substr($1, 1, 1)
+            if (c != "-" && c != "d") exit 1
+            if (index($0, " -> ") > 0) exit 1
+        }
+    '; then
+        echo "ERROR: archive contains forbidden entry type (symlink/device/hardlink)" >&2
+        return 1
+    fi
+
+    local path_list
+    path_list="$(tar -tzf "$pkg" 2>/dev/null)" || {
+        echo "ERROR: failed to list gzip tar archive" >&2
+        return 1
+    }
+    if [ -z "$path_list" ]; then
+        echo "ERROR: archive is empty" >&2
+        return 1
+    fi
+
+    local old_ifs="$IFS"
+    IFS='
+'
+    for entry in $path_list; do
+        IFS="$old_ifs"
+        # Strip optional trailing slash for directory checks
+        local clean="${entry%/}"
+        [ -z "$clean" ] && continue
+
+        # Reject whitespace/control chars
+        if printf '%s' "$clean" | grep -q '[[:space:]]'; then
+            echo "ERROR: whitespace not allowed in archive path: $entry" >&2
+            return 1
+        fi
+
+        case "$clean" in
+            /*|./*|*//*)
+                echo "ERROR: absolute, dot-prefixed, or double-slash path rejected: $entry" >&2
+                return 1
+                ;;
+        esac
+
+        case "/$clean/" in
+            */../*|*/./*)
+                echo "ERROR: path traversal segment rejected: $entry" >&2
+                return 1
+                ;;
+        esac
+
+        case "$clean" in
+            MANIFEST|SHA1SUMS|rootfs|rootfs/*|boot|boot/*)
+                ;;
+            *)
+                echo "ERROR: unexpected top-level path in archive: $entry" >&2
+                return 1
+                ;;
+        esac
+
+        if is_protected_path "$clean"; then
+            echo "ERROR: archive attempts to overwrite protected path: $entry" >&2
+            return 1
+        fi
+    done
+    IFS="$old_ifs"
+
+    STAGE="${UPDATE_BASE}/stage.$$"
+    rm -rf "$STAGE" 2>/dev/null || true
+    mkdir -p "$STAGE" || return 1
+
+    if ! tar -xzf "$pkg" -C "$STAGE" 2>/dev/null; then
+        echo "ERROR: failed to extract archive into staging" >&2
+        return 1
+    fi
+
+    if [ ! -f "$STAGE/MANIFEST" ] || [ -L "$STAGE/MANIFEST" ] || [ ! -f "$STAGE/SHA1SUMS" ] || [ -L "$STAGE/SHA1SUMS" ]; then
+        echo "ERROR: MANIFEST or SHA1SUMS missing or invalid" >&2
+        return 1
+    fi
+
+    local fmt arch ver
+    fmt="$(manifest_field "$STAGE/MANIFEST" "FORMAT")"
+    arch="$(manifest_field "$STAGE/MANIFEST" "ARCH")"
+    ver="$(manifest_field "$STAGE/MANIFEST" "VERSION")"
+
+    if [ "$fmt" != "1" ]; then
+        echo "ERROR: unsupported MANIFEST FORMAT '$fmt'" >&2
+        return 1
+    fi
+    if [ "$arch" != "armv5tejl" ]; then
+        echo "ERROR: incompatible ARCH '$arch' (expected armv5tejl)" >&2
+        return 1
+    fi
+    if [ -z "$ver" ] || ! printf '%s' "$ver" | grep -qE '^[a-zA-Z0-9._+-]+$'; then
+        echo "ERROR: invalid MANIFEST VERSION '$ver'" >&2
+        return 1
+    fi
+    MAN_VERSION="$ver"
+
+    local staged_list sums_list
+    staged_list="$(cd "$STAGE" && find rootfs boot -type f | LC_ALL=C sort)"
+    sums_list="$(awk '{print $2}' "$STAGE/SHA1SUMS" | sed 's|^\./||' | LC_ALL=C sort)"
+    if [ "$staged_list" != "$sums_list" ]; then
+        echo "ERROR: archive file list does not match SHA1SUMS" >&2
+        return 1
+    fi
+
+    # Re-verify extracted paths after normalization via find
+    local p
+    IFS='
+'
+    for p in $staged_list; do
+        IFS="$old_ifs"
+        if is_protected_path "$p"; then
+            echo "ERROR: extracted protected path rejected: $p" >&2
+            return 1
+        fi
+    done
+    IFS="$old_ifs"
+
+    if ! (cd "$STAGE" && sha1sum -c SHA1SUMS >/dev/null 2>&1); then
+        echo "ERROR: SHA1SUMS checksum verification failed" >&2
+        return 1
+    fi
+
+    # Syntax-check all staged shell scripts before touching the live system
+    local s
+    for s in \
+        "$STAGE"/rootfs/etc/init.d/* \
+        "$STAGE"/rootfs/etc/scripts/* \
+        "$STAGE"/rootfs/usr/bin/fang-* \
+        "$STAGE"/rootfs/www/cgi-bin/* \
+        "$STAGE"/boot/*.sh; do
+        [ -f "$s" ] || continue
+        case "$s" in
+            *.html) continue ;;
+        esac
+        if ! sh -n "$s" 2>/dev/null; then
+            echo "ERROR: shell syntax check failed for staged file: ${s#$STAGE/}" >&2
+            return 1
+        fi
+    done
+
+    return 0
+}
+
+restart_affected_services() {
+    local changed_list="$1"
+    [ -n "$ROOT_PREFIX" ] && return 0
+
+    local restart_rtsp=0 restart_ir=0 restart_log=0 restart_btn=0
+    local old_ifs="$IFS"
+    IFS='
+'
+    for rel in $changed_list; do
+        case "$rel" in
+            rootfs/usr/bin/snx_rtsp_server_auth|rootfs/etc/scripts/20-rtsp-server)
+                restart_rtsp=1 ;;
+            rootfs/usr/bin/fang-ir-control|rootfs/usr/bin/fang-isp-apply|rootfs/etc/scripts/21-ir-control)
+                restart_ir=1 ;;
+            rootfs/etc/scripts/04-logrotate)
+                restart_log=1 ;;
+            rootfs/etc/scripts/03-button-daemon)
+                restart_btn=1 ;;
+        esac
+    done
+    IFS="$old_ifs"
+
+    if [ "$restart_rtsp" = "1" ] && [ -x /etc/scripts/20-rtsp-server ]; then
+        echo "[+] Restarting RTSP server..."
+        nohup /etc/scripts/20-rtsp-server restart </dev/null >/dev/null 2>&1 &
+    fi
+    if [ "$restart_ir" = "1" ] && [ -x /etc/scripts/21-ir-control ]; then
+        echo "[+] Restarting IR control daemon..."
+        nohup /etc/scripts/21-ir-control restart </dev/null >/dev/null 2>&1 &
+    fi
+    if [ "$restart_log" = "1" ] && [ -x /etc/scripts/04-logrotate ]; then
+        echo "[+] Restarting logrotate daemon..."
+        nohup /etc/scripts/04-logrotate restart </dev/null >/dev/null 2>&1 &
+    fi
+    if [ "$restart_btn" = "1" ] && [ -x /etc/scripts/03-button-daemon ]; then
+        echo "[+] Restarting SETUP button daemon..."
+        # Avoid calling "03-button-daemon restart" directly: its stop() runs "killall 03-button-daemon"
+        nohup /bin/sh -c '/etc/scripts/03-button-daemon stop; sleep 1; /etc/scripts/03-button-daemon start' </dev/null >/dev/null 2>&1 &
+    fi
+}
+
+cmd_verify() {
+    local pkg="$1"
+    mkdir -p "$UPDATE_BASE" 2>/dev/null || true
+    validate_archive "$pkg" || return 1
+
+    local cur_ver new_cnt=0 chg_cnt=0 same_cnt=0 boot_chg=0 skip_p1=0
+    cur_ver="$(current_version)"
+
+    local staged_files
+    staged_files="$(cd "$STAGE" && find rootfs boot -type f | sort)"
+
+    echo "Package verified successfully (SHA1SUMS + sh -n OK)."
+    echo "Current version : $cur_ver"
+    echo "Target version  : $MAN_VERSION"
+
+    local old_ifs="$IFS"
+    IFS='
+'
+    for rel in $staged_files; do
+        IFS="$old_ifs"
+        if [ "$rel" = "boot/snx_autorun.sh" ] && [ ! -w "$BOOT_P1_DIR" ]; then
+            skip_p1=1
+            continue
+        fi
+        local dst
+        dst="$(target_for_rel "$rel")" || continue
+        if [ ! -f "$dst" ]; then
+            new_cnt=$((new_cnt + 1))
+            echo "  [NEW]     $rel"
+        else
+            local sm dm
+            sm="$(md5sum "$STAGE/$rel" | awk '{print $1}')"
+            dm="$(md5sum "$dst" | awk '{print $1}')"
+            if [ "$sm" = "$dm" ]; then
+                same_cnt=$((same_cnt + 1))
+            else
+                chg_cnt=$((chg_cnt + 1))
+                echo "  [CHANGE]  $rel"
+                case "$rel" in
+                    rootfs/etc/init.d/rcS|rootfs/etc/scripts/01-network|boot/*)
+                        boot_chg=1 ;;
+                esac
+            fi
+        fi
+    done
+    IFS="$old_ifs"
+
+    echo "Summary: $chg_cnt changed, $new_cnt new, $same_cnt unchanged."
+    [ "$skip_p1" = "1" ] && echo "Note: FAT32 boot partition ($BOOT_P1_DIR) is not writable here; snx_autorun.sh will be skipped."
+    [ "$boot_chg" = "1" ] && echo "Note: boot/network files changed and take effect on next power cycle (no automatic reboot)."
+    return 0
+}
+
+cmd_apply() {
+    local pkg="$1"
+    acquire_lock || return 1
+
+    # Check free space on target filesystem (>= 20 MB)
+    local avail_kb
+    avail_kb="$(df -k "${ROOT_PREFIX:-/}" 2>/dev/null | awk '{last=$0} END {n=split(last,a," "); av=(n>=6)?a[4]:a[3]; print av+0}')"
+    if [ -n "$avail_kb" ] && [ "$avail_kb" -lt 20480 ] 2>/dev/null; then
+        echo "ERROR: insufficient free space on target filesystem (${avail_kb} KB < 20480 KB)" >&2
+        return 1
+    fi
+
+    validate_archive "$pkg" || return 1
+
+    local cur_ver staged_files changed_list="" new_list="" boot_chg=0 skip_p1=0 chg_cnt=0 new_cnt=0 same_cnt=0
+    cur_ver="$(current_version)"
+    staged_files="$(cd "$STAGE" && find rootfs boot -type f | sort)"
+
+    local old_ifs="$IFS"
+    IFS='
+'
+    for rel in $staged_files; do
+        IFS="$old_ifs"
+        if [ "$rel" = "boot/snx_autorun.sh" ] && [ ! -w "$BOOT_P1_DIR" ]; then
+            skip_p1=1
+            continue
+        fi
+        local dst
+        dst="$(target_for_rel "$rel")" || continue
+        if [ ! -f "$dst" ]; then
+            new_cnt=$((new_cnt + 1))
+            new_list="${new_list}${rel}
+"
+            changed_list="${changed_list}${rel}
+"
+        else
+            local sm dm
+            sm="$(md5sum "$STAGE/$rel" | awk '{print $1}')"
+            dm="$(md5sum "$dst" | awk '{print $1}')"
+            if [ "$sm" = "$dm" ]; then
+                same_cnt=$((same_cnt + 1))
+            else
+                chg_cnt=$((chg_cnt + 1))
+                changed_list="${changed_list}${rel}
+"
+            fi
+        fi
+    done
+    IFS="$old_ifs"
+
+    if [ "$chg_cnt" -eq 0 ] && [ "$new_cnt" -eq 0 ]; then
+        echo "Already up to date (version $cur_ver, $same_cnt files identical)."
+        return 0
+    fi
+
+    # Stage rollback backup before modifying any target file
+    local bnew="${UPDATE_BASE}/backup/new.$$"
+    rm -rf "$bnew" 2>/dev/null || true
+    mkdir -p "$bnew" || return 1
+    : > "$bnew/NEW_FILES"
+
+    IFS='
+'
+    for rel in $changed_list; do
+        IFS="$old_ifs"
+        [ -z "$rel" ] && continue
+        local dst
+        dst="$(target_for_rel "$rel")" || continue
+        if [ -f "$dst" ]; then
+            mkdir -p "$bnew/$(dirname "$rel")" || return 1
+            cp -p "$dst" "$bnew/$rel" || { rm -rf "$bnew"; return 1; }
+            if [ "$rel" = "boot/snx_autorun.sh" ]; then
+                cp -f "$dst" "${dst}.prev" 2>/dev/null || true
+            fi
+        else
+            printf '%s\n' "$rel" >> "$bnew/NEW_FILES"
+        fi
+    done
+    IFS="$old_ifs"
+
+    local ts
+    ts="$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo unknown)"
+    cat << EOF > "$bnew/META"
+FROM_VERSION=${cur_ver}
+TO_VERSION=${MAN_VERSION}
+TIMESTAMP=${ts}
+EOF
+    sync
+
+    rm -rf "${UPDATE_BASE}/backup/old" 2>/dev/null || true
+    if [ -d "$BACKUP_DIR" ]; then
+        mv "$BACKUP_DIR" "${UPDATE_BASE}/backup/old" || { rm -rf "$bnew"; return 1; }
+    fi
+    mkdir -p "${UPDATE_BASE}/backup"
+    mv "$bnew" "$BACKUP_DIR" || return 1
+    rm -rf "${UPDATE_BASE}/backup/old" 2>/dev/null || true
+
+    # Install changed and new files atomically
+    IFS='
+'
+    for rel in $changed_list; do
+        IFS="$old_ifs"
+        [ -z "$rel" ] && continue
+        local dst mode
+        dst="$(target_for_rel "$rel")" || continue
+        mode="$(mode_for_rel "$rel" "$dst")"
+        if ! atomic_install_file "$STAGE/$rel" "$dst" "$mode"; then
+            echo "ERROR: install failed at $rel; previous files preserved in $BACKUP_DIR" >&2
+            return 1
+        fi
+        case "$rel" in
+            rootfs/etc/init.d/rcS|rootfs/etc/scripts/01-network|boot/*)
+                boot_chg=1 ;;
+        esac
+    done
+    IFS="$old_ifs"
+
+    sync
+    restart_affected_services "$changed_list"
+
+    printf '%s | APPLY | %s -> %s | changed=%d new=%d unchanged=%d\n' \
+        "$ts" "$cur_ver" "$MAN_VERSION" "$chg_cnt" "$new_cnt" "$same_cnt" >> "$HISTORY_LOG"
+
+    echo "Update applied successfully: $cur_ver -> $MAN_VERSION ($chg_cnt changed, $new_cnt new, $same_cnt unchanged)."
+    [ "$skip_p1" = "1" ] && echo "Note: FAT32 boot partition ($BOOT_P1_DIR) was skipped (not writable)."
+    [ "$boot_chg" = "1" ] && echo "Note: boot/network files updated; power-cycle the camera at a convenient time to activate them."
+    return 0
+}
+
+cmd_rollback() {
+    acquire_lock || return 1
+
+    if [ ! -f "$BACKUP_DIR/META" ]; then
+        echo "ERROR: no rollback backup available at $BACKUP_DIR" >&2
+        return 1
+    fi
+
+    local from_ver to_ver restored=0 removed=0 restored_list=""
+    from_ver="$(manifest_field "$BACKUP_DIR/META" "FROM_VERSION")"
+    to_ver="$(manifest_field "$BACKUP_DIR/META" "TO_VERSION")"
+
+    local bfiles=""
+    bfiles="$(cd "$BACKUP_DIR" && find rootfs boot -type f 2>/dev/null | sort)"
+
+    local old_ifs="$IFS"
+    IFS='
+'
+    for rel in $bfiles; do
+        IFS="$old_ifs"
+        [ -z "$rel" ] && continue
+        if [ "$rel" = "boot/snx_autorun.sh" ] && [ ! -w "$BOOT_P1_DIR" ]; then
+            continue
+        fi
+        local dst mode
+        dst="$(target_for_rel "$rel")" || continue
+        mode="$(mode_for_rel "$rel" "$dst")"
+        atomic_install_file "$BACKUP_DIR/$rel" "$dst" "$mode" || return 1
+        restored=$((restored + 1))
+        restored_list="${restored_list}${rel}
+"
+    done
+    IFS="$old_ifs"
+
+    if [ -f "$BACKUP_DIR/NEW_FILES" ]; then
+        while IFS= read -r rel; do
+            [ -z "$rel" ] && continue
+            local dst
+            dst="$(target_for_rel "$rel")" || continue
+            if [ -f "$dst" ]; then
+                rm -f "$dst"
+                removed=$((removed + 1))
+            fi
+        done < "$BACKUP_DIR/NEW_FILES"
+    fi
+
+    sync
+    restart_affected_services "$restored_list"
+
+    local ts
+    ts="$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo unknown)"
+    printf '%s | ROLLBACK | %s -> %s | restored=%d removed=%d\n' \
+        "$ts" "${to_ver:-unknown}" "${from_ver:-unknown}" "$restored" "$removed" >> "$HISTORY_LOG"
+
+    echo "Rollback completed: ${to_ver:-unknown} -> ${from_ver:-unknown} ($restored restored, $removed removed)."
+    return 0
+}
+
+cmd_status() {
+    echo "Current version: $(current_version)"
+    if [ -f "$BACKUP_DIR/META" ]; then
+        local from_ver to_ver ts
+        from_ver="$(manifest_field "$BACKUP_DIR/META" "FROM_VERSION")"
+        to_ver="$(manifest_field "$BACKUP_DIR/META" "TO_VERSION")"
+        ts="$(manifest_field "$BACKUP_DIR/META" "TIMESTAMP")"
+        echo "Rollback available: ${from_ver:-unknown} (backed up before ${to_ver:-unknown} at ${ts:-unknown})"
+    else
+        echo "Rollback available: none"
+    fi
+    if [ -f "$HISTORY_LOG" ]; then
+        echo "--- Update History ---"
+        tail -n 10 "$HISTORY_LOG"
+    fi
+}
+
+usage() {
+    echo "Usage: $0 {verify <pkg.tar.gz>|apply <pkg.tar.gz>|rollback|status}" >&2
+}
+
+CMD="${1:-status}"
+case "$CMD" in
+    verify)
+        [ -n "${2:-}" ] || { usage; exit 1; }
+        cmd_verify "$2"
+        ;;
+    apply)
+        [ -n "${2:-}" ] || { usage; exit 1; }
+        cmd_apply "$2"
+        ;;
+    rollback)
+        cmd_rollback
+        ;;
+    status)
+        cmd_status
+        ;;
+    *)
+        usage
+        exit 1
+        ;;
+esac

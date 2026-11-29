@@ -5,7 +5,7 @@
 TOOLCHAIN_PATH ?= $(HOME)/.toolchains/armv5-eabi--uclibc--stable-2024.05-1/bin
 CROSS_COMPILE  ?= arm-linux-
 
-.PHONY: all src test hil_test clean install_overlay
+.PHONY: all src test hil_test release clean install_overlay
 
 all: src
 
@@ -14,6 +14,9 @@ src:
 
 install_overlay:
 	$(MAKE) -C src install TOOLCHAIN_PATH="$(TOOLCHAIN_PATH)" CROSS_COMPILE="$(CROSS_COMPILE)"
+
+release:
+	./scripts/build_release.sh
 
 test:
 	@echo ">>> Running host unit test suite..."
