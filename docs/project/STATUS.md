@@ -18,12 +18,13 @@ Make the project installable by other people with **factory-stock** cameras, not
 * TASK-002 done: the new `pivot_boot.sh` is deployed and verified on hardware.
 * **Incident:** the remote `reboot -f` used for the deploy left the camera without Wi-Fi (`wlan0` missing) until the user power-cycled it. Post-mortem in the [journal](JOURNAL.md#2026-11-28-incident-remote-reboot-left-the-camera-offline-until-a-power-cycle). This led to **BUG-011**, ANL-006 and TASK-012, a mandatory **critical change protocol** in `AGENTS.md`, and the read-only `embedded-reviewer` agent.
 * HIL after the incident: **44/46**. The two failures are a multi-client RTSP regression (**BUG-012**).
-* Not committed yet: the incident docs, the reviewer agent and the protocol (this update).
+* Incident docs, reviewer agent and protocol committed (`6498ba9`) and pushed.
+* **BUG-012 fixed** (2-client limit, 5 s snapshot limit, slow clients disconnected) and **BUG-013 fixed** (the stream was playable without a password). Reviewed by `embedded-reviewer` (NO-GO → fix → GO WITH CONDITIONS), deployed without a reboot, **HIL 48/48**, parity OK. Not committed yet.
 
 ## Next steps (in order)
 
-1. **Commit** the incident documentation, the `embedded-reviewer` agent and the critical change protocol.
-2. **[BUG-012](BACKLOG.md#bug-012):** find out why 3 simultaneous RTSP clients hang (read-only investigation from a PC first). Also fix the misleading HIL message.
+1. **Commit** the BUG-012/013 work (source, LIVE555 patches, overlay binary, tests, docs). The camera already runs it.
+2. **[TASK-014](BACKLOG.md#task-014):** check the RTSP auth change with VLC, go2rtc, Home Assistant and Frigate.
 3. **[BUG-011](BACKLOG.md#bug-011) + [TASK-012](BACKLOG.md#task-012):** boot diagnostics on FAT32, then Wi-Fi recovery in `01-network`. Both are critical changes: reviewer first, and reboot only with the user next to the camera.
 4. **[TASK-001](BACKLOG.md#task-001):** run `prepare_sdcard.sh` (both modes) on a real card.
 5. **[BUG-001](BACKLOG.md#bug-001) / [ANL-001](BACKLOG.md#anl-001):** get access to a factory-stock camera.
@@ -46,7 +47,7 @@ Make the project installable by other people with **factory-stock** cameras, not
 
 ### Verification baseline
 
-**Latest run (2026-11-28, after the incident): 44/46.** The 2 Tier-7 failures are BUG-012. The earlier 46/46 run is detailed below.
+**Latest run (2026-11-28, after the BUG-012/013 deploy): 48/48** (adds the BUG-013 auth test and the client-limit test; Tier 7 now uses 2 clients). The details below are from the earlier 46/46 run.
 
 * **Host Unit Tests (`make test`):** **3/3 PASSED** (`test_alaw` 65,536-input ITU-T verification, `test_dsp_filter` 4th-order Butterworth HPF, `test_h264_sps` SDP/SPS parsing).
 * **HIL Qualification Suite (`make hil_test` against `192.168.10.110`):** **46/46 PASSED (100.0%)** in `161.46s` across all 7 tiers:

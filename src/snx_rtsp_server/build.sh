@@ -124,6 +124,7 @@ CPP_SOURCES=(
     sn98600_v4l2.cpp
     sn986_play.cpp
     main.cpp
+    ClientLimitRTSPServer.cpp
     compat.cpp
 )
 

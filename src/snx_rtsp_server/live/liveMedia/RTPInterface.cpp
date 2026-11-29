@@ -146,6 +146,12 @@ void RTPInterface::addStreamSocket(int sockNum,
 				   unsigned char streamChannelId) {
   if (sockNum < 0) return;
 
+  // XIAOFANG PATCH (BUG-012): the camera's default TCP send buffer (16 KB) is
+  // smaller than one 1080p H.264 keyframe, which forces the 500 ms blocking
+  // send below (stalling every client) on each keyframe over a busy Wi-Fi
+  // link. Ask for a larger buffer (the kernel caps it at net.core.wmem_max).
+  increaseSendBufferTo(envir(), sockNum, 128*1024);
+
   for (tcpStreamRecord* streams = fTCPStreams; streams != NULL;
        streams = streams->fNext) {
     if (streams->fStreamSocketNum == sockNum
@@ -363,15 +369,27 @@ Boolean RTPInterface::sendDataOverTCP(int socketNum, u_int8_t const* data, unsig
 	fprintf(stderr, "sendDataOverTCP: blocking send() failed (delivering %d bytes out of %d); closing socket %d\n", sendResult, numBytesRemainingToSend, socketNum); fflush(stderr);
 #endif
 	removeStreamSocket(socketNum, 0xFF);
+	// XIAOFANG PATCH (BUG-012): stock LIVE555 stops sending RTP to this client
+	// but leaves its connection open, so players wait forever. Shut the socket
+	// down instead: the normal EOF path then cleans up every RTPInterface that
+	// uses it (e.g. the audio track) and the client sees a disconnect and can
+	// reconnect. shutdown() keeps the descriptor open, so it cannot be reused
+	// by another client before that cleanup runs.
+	shutdown(socketNum, SHUT_RDWR);
 	return False;
       }
       makeSocketNonBlocking(socketNum);
 
       return True;
-    } else if (sendResult < 0) {
+    } else if (sendResult < 0 && envir().getErrno() != EAGAIN) {
       // Because the "send()" call failed, assume that the socket is now unusable, so stop
       // using it (for both RTP and RTCP):
+      // XIAOFANG PATCH (BUG-012): EAGAIN on the 4-byte framing header only means
+      // the send buffer is momentarily full; nothing was written, so drop this
+      // packet and keep the client (as upstream LIVE555 later does). Any other
+      // error: shut the socket down so the client sees a disconnect (see above).
       removeStreamSocket(socketNum, 0xFF);
+      shutdown(socketNum, SHUT_RDWR);
     }
 
     return False;

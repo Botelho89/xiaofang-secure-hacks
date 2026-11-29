@@ -37,6 +37,7 @@
 #include "sn986_play.h"
 #include "H264_V4l2DeviceSource.h"
 #include "ServerMediaSubsession.h"
+#include "ClientLimitRTSPServer.h"
 #include "sn98600_record_audio.h"
 #include "AlsaDeviceSource.h"
 
@@ -317,6 +318,9 @@ int main(int argc, char** argv)
 	int width = 1280;
 	int height = 720;
 	int queueSize = 10;
+	// BUG-012: about 2 x 1080p clients fit the camera's ~7.5 Mbit/s Wi-Fi uplink
+	// and CPU. Extra clients get "453 Not Enough Bandwidth". 0 = unlimited.
+	int maxClients = 2;
 	int fps = 25;
 	int isp_fps = 25;
 	int bitrate = 1024; //(Kbps)
@@ -346,9 +350,9 @@ int main(int argc, char** argv)
 	int c = 0;     
 	//while ((c = getopt (argc, argv, "hW:H:Q:P:F:v::O:T:m:u:rsM:")) != -1)
 #if AUDIO_STREAM
-	while ((c = getopt (argc, argv, "hb:W:H:g:Q:P:F:i:O:T:m:u:M:aj:cs:A:")) != -1)
+	while ((c = getopt (argc, argv, "hb:W:H:g:Q:P:F:i:O:T:m:u:M:aj:cs:A:C:")) != -1)
 #else
-	while ((c = getopt (argc, argv, "hb:W:H:g:Q:P:F:i:O:T:m:u:M:j:cs:A:")) != -1)
+	while ((c = getopt (argc, argv, "hb:W:H:g:Q:P:F:i:O:T:m:u:M:j:cs:A:C:")) != -1)
 #endif
 	{
 		switch (c)
@@ -370,6 +374,7 @@ int main(int argc, char** argv)
 			//case 's':	useThread =  false; break;
 			case 'u':	url = optarg; break;
 			case 'A':	userpass = optarg; break;
+			case 'C':	maxClients = atoi(optarg); if (maxClients < 0) maxClients = 0; break;
 #if AUDIO_STREAM
 			case 'a':	audio_en = true; break;
 #endif
@@ -393,6 +398,7 @@ int main(int argc, char** argv)
 
 				std::cout << "\t -A username:password: username and password for authentication"                 << std::endl;
 				std::cout << "\t -Q length: Number of frame queue  (default "<< queueSize << ")"                   << std::endl;
+				std::cout << "\t -C count  : max simultaneous streaming clients, 0 = unlimited (default "<< maxClients << ")" << std::endl;
 				std::cout << "\t RTSP options :"                                                                   << std::endl;
 				std::cout << "\t -u url     : unicast url (default " << url << ")"                                   << std::endl;
 				std::cout << "\t -m url     : multicast url (default " << murl << ")"                                << std::endl;
@@ -459,7 +465,9 @@ int main(int argc, char** argv)
 	// Wi-Fi loss, NVR restart) leaks a StreamReplicator replica that keeps
 	// encoding forever. Compliant clients stay alive via RTCP RR or RTSP
 	// keep-alives (OPTIONS / GET_PARAMETER) well within 65 s.
-	rtspServer = RTSPServer::createNew(*env, rtspPort, authDB, 65);
+	// ClientLimitRTSPServer adds the streaming client limit (BUG-012).
+	rtspServer = ClientLimitRTSPServer::createNew(*env, rtspPort, authDB, 65, (unsigned)maxClients);
+	fprintf(stderr, "RTSP client limit: %d (0 = unlimited)\n", maxClients);
 	if (rtspServer == NULL) 
 	{
 		//LOG(ERROR) << "Failed to create RTSP server: " << env->getResultMsg();

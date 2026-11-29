@@ -193,6 +193,21 @@ The 16 MB SPI NOR flash layout:
 * Frames from the SC2135 sensor are encoded directly by hardware into H.264 (AVC High Profile) at 1920x1080 @ 25 FPS (GOP 25, one I-frame per second) with rate-controlled bitrates between 1500 and 2048 kbps.
 * Encoded NAL units are ingested from `/dev/video1` without CPU software encoding overhead.
 
+#### Streaming capacity and limits (BUG-012)
+Measured on the dev unit (2026-11-28):
+
+* The camera's TCP uplink over Wi-Fi is about **7.5 Mbit/s** (RTL8188EUS, MCS4, 20 MHz).
+* One 1080p client needs about 2.1 Mbit/s. Three clients saturate the CPU (0 % idle) and nearly all of the uplink.
+
+What the server does about it:
+
+* **Client limit:** `snx_rtsp_server_auth -C N` (default **2**) refuses extra clients at SETUP with `453 Not Enough Bandwidth`. A slot counts from the first successful SETUP until the client's RTSP connection closes. It does not wait for the 65 s session reclamation, so a reconnecting NVR gets its slot back right away. See [`ClientLimitRTSPServer`](../../src/snx_rtsp_server/ClientLimitRTSPServer.cpp).
+* **Slow clients are disconnected, not abandoned:** when a client's TCP send buffer stays full past LIVE555's 500 ms blocking send, the patched `RTPInterface` shuts that socket down so the player sees a disconnect and can reconnect. Stock LIVE555 silently stopped sending RTP and left the connection open forever. The TCP send buffer is raised to 128 KB (capped by `net.core.wmem_max`) so one keyframe fits.
+* **Snapshots:** each hardware JPEG capture runs in the H.264 read thread and freezes all streams twice for about 0.17 s. The server takes at most one capture every 5 s, and `snapshot.cgi` serves the current picture in between.
+* **Recommended deployment:** a single restreaming consumer (go2rtc / Frigate) between the camera and all viewers.
+
+The vendored LIVE555 changes are marked `XIAOFANG PATCH` in `src/snx_rtsp_server/live/liveMedia/`.
+
 ### 6.2 Audio Subsystem (Sigma-Delta ADC & DSP Acoustic Filter)
 Analog signals from the microphone are digitized by the integrated Sigma-Delta ADC (`snx_aud_sigma.ko`).
 

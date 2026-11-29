@@ -44,6 +44,8 @@ RTSP_USER = os.environ.get("RTSP_USER", "admin")
 RTSP_PASS = os.environ.get("RTSP_PASS", "ismart12")
 RTSP_PORT = int(os.environ.get("RTSP_PORT", "554"))
 RTSP_PATH = os.environ.get("RTSP_PATH", "unicast")
+# Must match the RTSP server -C option (default 2, BUG-012).
+RTSP_MAX_CLIENTS = int(os.environ.get("RTSP_MAX_CLIENTS", "2"))
 RTSP_URL = f"rtsp://{RTSP_USER}:{RTSP_PASS}@{CAM_IP}:{RTSP_PORT}/{RTSP_PATH}"
 BASE_HTTP = f"http://{CAM_IP}"
 
@@ -607,38 +609,49 @@ def test_tier7_stress_and_soak():
 
     night = _is_night_mode()
     min_fps_stress = 7.0 if night else 15.0
+    n_clients = RTSP_MAX_CLIENTS
+    # 10 s of media must arrive in close to real time. A client that needs much
+    # longer means the camera can't keep up (BUG-012), not a pass.
+    max_wall_s = 16.0
 
-    # Launch 3 concurrent ffmpeg clients consuming the RTSP feed for 10 seconds
+    # Launch the allowed number of concurrent clients, 10 s each
     def run_stream_client(client_id):
+        t_start = time.time()
         if not HAVE_FFMPEG:
-            t_start = time.time()
             try:
                 r = rtsp_probe.probe(seconds=10, host=CAM_IP, port=RTSP_PORT, path=RTSP_PATH,
                                      user=RTSP_USER, password=RTSP_PASS)
                 ok = bool(r.get("video")) and r["video"]["fps"] >= min_fps_stress
-            except Exception:
-                ok = False
-            return client_id, ok, time.time() - t_start
-        cmd = [
-            "ffmpeg", "-v", "error", "-rtsp_transport", "tcp",
-            "-i", RTSP_URL,
-            "-t", "10",
-            "-f", "null", "-"
-        ]
-        t_start = time.time()
+                err = "" if ok else f"fps {r.get('video', {}).get('fps')}"
+            except Exception as e:
+                ok, err = False, str(e)
+            return client_id, ok, time.time() - t_start, err
+        cmd = ["ffmpeg", "-nostdin", "-v", "error", "-rtsp_transport", "tcp",
+               "-i", RTSP_URL, "-t", "10", "-f", "null", "-"]
         try:
+            # subprocess.run() SIGKILLs the child on timeout (ffmpeg may ignore SIGTERM)
             p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=30)
-            ok = (p.returncode == 0)
+            ok, err = (p.returncode == 0), p.stderr.strip()[-120:]
         except subprocess.TimeoutExpired:
-            ok = False
-        duration = time.time() - t_start
-        return client_id, ok, duration
+            ok, err = False, "timed out after 30 s"
+        return client_id, ok, time.time() - t_start, err
+
+    # One client more than allowed must be refused with 453 while the others stream
+    def run_extra_client():
+        time.sleep(4)
+        try:
+            return rtsp_probe.setup_status(host=CAM_IP, port=RTSP_PORT, path=RTSP_PATH,
+                                           user=RTSP_USER, password=RTSP_PASS)
+        except Exception as e:
+            return f"error: {e}"
 
     snap_opener, _, _ = _new_web_opener()
 
-    # Concurrently fire 20 rapid-fire authenticated snapshot requests
+    # 20 rapid authenticated snapshot requests. The camera takes at most one
+    # hardware capture every 5 s and serves the current picture in between.
     def run_snapshot_burst():
         success_count = 0
+        t_start = time.time()
         for _ in range(20):
             try:
                 req = urllib.request.Request(f"{BASE_HTTP}/cgi-bin/snapshot.cgi", headers={"User-Agent": "StressTester"})
@@ -648,7 +661,7 @@ def test_tier7_stress_and_soak():
             except Exception:
                 pass
             time.sleep(0.05)
-        return success_count
+        return success_count, time.time() - t_start
 
     # Concurrently fire 25 HTTP status requests
     def run_http_burst():
@@ -664,29 +677,43 @@ def test_tier7_stress_and_soak():
             time.sleep(0.05)
         return success_count
 
+    count_caps = "grep -c 'Captured live HW JPEG' /tmp/rtsp.log 2>/dev/null || echo 0"
+    _, caps_before, _ = run_ssh(count_caps)
+
     t_soak_start = time.time()
-    with ThreadPoolExecutor(max_workers=6) as executor:
-        f_s1 = executor.submit(run_stream_client, 1)
-        f_s2 = executor.submit(run_stream_client, 2)
-        f_s3 = executor.submit(run_stream_client, 3)
+    with ThreadPoolExecutor(max_workers=n_clients + 3) as executor:
+        f_streams = [executor.submit(run_stream_client, i + 1) for i in range(n_clients)]
+        f_extra = executor.submit(run_extra_client) if n_clients > 0 else None
         f_snap = executor.submit(run_snapshot_burst)
         f_http = executor.submit(run_http_burst)
 
-        s1_res = f_s1.result()
-        s2_res = f_s2.result()
-        s3_res = f_s3.result()
-        snap_ok = f_snap.result()
+        stream_res = [f.result() for f in f_streams]
+        extra_status = f_extra.result() if f_extra else "n/a"
+        snap_ok, snap_elapsed = f_snap.result()
         http_ok = f_http.result()
 
     soak_duration = (time.time() - t_soak_start) * 1000
+    _, caps_after, _ = run_ssh(count_caps)
 
-    concurrent_streams_ok = (s1_res[1] and s2_res[1] and s3_res[1])
-    record_test("Multi-Client RTSP Concurrency (3 clients x 10s)", "Tier 7", concurrent_streams_ok,
-                f"3/3 concurrent streams sustained for 10s without socket teardown faults", soak_duration)
+    streams_ok = all(r[1] and r[2] <= max_wall_s for r in stream_res)
+    detail = ", ".join(f"#{r[0]} {'ok' if r[1] else 'FAIL'} {r[2]:.1f}s" + (f" ({r[3]})" if not r[1] and r[3] else "")
+                       for r in stream_res)
+    record_test(f"Multi-Client RTSP Concurrency ({n_clients} clients x 10s)", "Tier 7", streams_ok,
+                f"{detail} (limit {max_wall_s:.0f}s each)", soak_duration)
 
-    snap_burst_ok = (snap_ok >= 18)
+    limit_ok = " 453 " in f" {extra_status} "
+    record_test(f"RTSP Client Limit Enforced (client #{n_clients + 1} refused)", "Tier 7", limit_ok,
+                f"extra client SETUP -> {extra_status}", 0)
+
+    try:
+        new_caps = int(caps_after.strip() or 0) - int(caps_before.strip() or 0)
+    except ValueError:
+        new_caps = -1
+    max_caps = int(snap_elapsed // 5) + 2
+    snap_burst_ok = (snap_ok >= 18) and (0 <= new_caps <= max_caps)
     record_test("Burst Snapshot API Under RTSP Load (20 requests)", "Tier 7", snap_burst_ok,
-                f"Successfully served {snap_ok}/20 snapshots during parallel 1080p streaming", soak_duration)
+                f"served {snap_ok}/20 in {snap_elapsed:.1f}s with {new_caps} hardware captures "
+                f"(max {max_caps} at 1 per 5 s)", soak_duration)
 
     http_burst_ok = (http_ok >= 24)
     record_test("Rapid HTTP Request Hammering (25 requests)", "Tier 7", http_burst_ok,
@@ -738,7 +765,13 @@ def test_tier7_abandoned_session_reclamation():
     liveness timeout (65 s). With reclamation disabled, each such client
     leaks a StreamReplicator replica that keeps the encoder busy forever."""
     t0 = time.time()
+    # Sessions of earlier tests may still be inside their own 65 s liveness
+    # window: wait for the server to go idle instead of failing right away.
+    deadline = time.time() + 80
     base_fds, base_active = _rtsp_server_state()
+    while (base_fds is None or base_active) and time.time() < deadline:
+        time.sleep(5)
+        base_fds, base_active = _rtsp_server_state()
     if base_fds is None or base_active:
         record_test("Abandoned RTSP Session Reclamation (65 s)", "Tier 7", False,
                     f"precondition failed: server state fds={base_fds} active={base_active}", 0)

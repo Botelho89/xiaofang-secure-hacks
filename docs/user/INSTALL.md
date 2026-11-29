@@ -149,6 +149,14 @@ ffplay -rtsp_transport tcp "rtsp://admin:<RTSP_PASSWORD>@<CAMERA_IP>:554/unicast
 
 The stream is 1920×1080 H.264 at 25 fps with G.711 A-law audio.
 
+### Limits: how many viewers at once
+
+The camera's Wi-Fi and processor carry about **two 1080p viewers at the same time**.
+
+* **A third viewer is refused** while two are already watching. Players show an error such as `453 Not Enough Bandwidth`. As soon as one viewer disconnects, the slot is free again.
+* **Snapshots** (the picture on the web console, `snapshot.cgi`) are refreshed **at most once every 5 seconds**. Requests in between get the latest picture.
+* **Best setup for several screens or apps:** let **one** program connect to the camera and share the stream with everything else, for example go2rtc or Frigate (examples in [`homeassistant/`](../../homeassistant/)). Then your phone, TV and NVR all count as a single viewer.
+
 ---
 
 ## 7. Back up your camera's flash (recommended)
@@ -180,6 +188,8 @@ It copies every flash partition (`mtd0`–`mtd5`) over SSH, checks each copy aga
 | LED keeps blinking orange | Wrong Wi-Fi password, 5 GHz or WPA3-only network, or the router is out of range. Hold SETUP for 3 s to open the hotspot and fix the Wi-Fi. |
 | Video plays but freezes or the camera reboots | Weak power supply or cable. Use a 5V/1A adapter. |
 | Player says `401 Unauthorized` | Wrong RTSP user or password in the URL (default `admin` / `ismart12`). |
+| Player says `453 Not Enough Bandwidth` | Two viewers are already connected (the maximum). Close one, or share the stream through go2rtc/Frigate. |
+| Stream stops and the player reconnects | The Wi-Fi link couldn't keep up for a moment, so the camera dropped that viewer instead of freezing everyone. Move the camera closer to the router, or reduce the bitrate on the Camera & RTSP page. |
 | Web console says "Too many invalid attempts" | Login is locked for a while after 5 wrong passwords. Wait for the countdown and retry. |
 | Forgot the password | Run `prepare_sdcard.sh` again (this resets everything to the defaults). |
 

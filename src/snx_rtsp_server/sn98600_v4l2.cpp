@@ -235,6 +235,22 @@ static void snx_process_snapshot_request(struct snx_m2m *isp_m2m)
 
 	if (!trigger) return;
 
+	// BUG-012: each capture freezes the H.264 stream twice (~0.17 s each, JPEG
+	// codec start/stop) and uploads ~105 KB, so allow at most one hardware
+	// capture every SNAPSHOT_MIN_INTERVAL_MS. Requests in between keep the
+	// current /tmp/preview.jpg; removing the request file lets snapshot.cgi
+	// serve it right away instead of waiting.
+	static const uint64_t SNAPSHOT_MIN_INTERVAL_MS = 5000ULL;
+	static uint64_t last_capture_ms = 0;
+	static int have_captured = 0;
+	if (have_captured && now_ms - last_capture_ms < SNAPSHOT_MIN_INTERVAL_MS
+	    && access("/tmp/preview.jpg", F_OK) == 0) {
+		unlink("/tmp/snapshot_req");
+		return;
+	}
+	have_captured = 1;
+	last_capture_ms = now_ms;
+
 	struct snx_m2m snap_m2m;
 	memcpy(&snap_m2m, isp_m2m, sizeof(struct snx_m2m));
 

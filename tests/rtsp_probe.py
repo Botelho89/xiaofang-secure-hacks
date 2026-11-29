@@ -299,6 +299,24 @@ def unauthenticated_setup_status(host, port, path, timeout=5.0):
         c.close()
 
 
+def setup_status(timeout=5.0, **conn):
+    """Authenticated DESCRIBE + SETUP of every track; returns the RTSP status
+    line of the SETUP (e.g. '... 453 Not Enough Bandwidth' when the server's
+    client limit is reached). Tears the session down afterwards."""
+    cfg = {**DEFAULTS, **conn}
+    c = RtspClient(cfg["host"], cfg["port"], cfg["path"], cfg["user"], cfg["password"], timeout=timeout)
+    try:
+        c.describe()
+        try:
+            c.setup_all()
+        except RtspError as e:
+            return str(e)
+        c.teardown()
+        return "RTSP/1.0 200 OK"
+    finally:
+        c.close()
+
+
 def probe(seconds=10.0, keepalive=None, teardown=True, **conn):
     """Full session: DESCRIBE/SETUP/PLAY, read media, then TEARDOWN (or drop
     the socket when teardown=False). Returns a report dict."""

@@ -126,3 +126,22 @@ Detailed write-ups live in the technical studies:
 * **Evidence:** HIL log (soak duration 30 047 ms = the per-client 30 s timeout), and a manual three-client ffmpeg reproduction.
 * **Consequence:** Opened BUG-012. TASK-002 closed: its change only touches Wi-Fi provisioning and was verified on hardware. Also noted that the HIL message for this test is static and hides which client failed.
 * **Refs:** BUG-012, TASK-002.
+
+## 2026-11-28: BUG-012 root cause: capacity, snapshot stalls and LIVE555's silent client drop
+
+* **Finding:** The multi-client failure is not a timestamp bug. The camera's TCP uplink is about **7.5 Mbit/s** and 3 × 2 Mbit/s 1080p clients already saturate it, with the CPU at 0 % idle. Each hardware snapshot runs inside the H.264 read thread and freezes all streams twice for about 0.17 s. The snapshot CGI's 1 s reuse window doesn't work, because it compares whole seconds and a capture takes about 0.7 s. Under that load, LIVE555 2014.07.04 blocks the whole server for up to 500 ms per full TCP send buffer, and then permanently stops sending RTP to that client (`removeStreamSocket`) while leaving its connection open. That is why clients "hang" instead of failing.
+* **Evidence:** ffprobe DTS and gap analysis with 1 and 3 clients; `top` on the camera; 5 clean rounds of 3 clients vs. 18–20 s wall time under the Tier 7 load; per-snapshot gap measurement; a 16.8 MB `nc` transfer; `liveMedia/RTPInterface.cpp:340-380`; `tcp_wmem` = 4096 16384 65536.
+* **Consequence:** BUG-012 rewritten with the root cause and fix options A–D. The earlier 46/46 run probably passed at the edge of the camera's capacity.
+* **Refs:** BUG-012.
+
+## 2026-11-28: BUG-012 and BUG-013 fixed, deployed with a reviewer gate
+
+* **Findings while fixing:**
+  * **BUG-013:** LIVE555 2014.07.04 calls `authenticationOK()` only in DESCRIBE. A raw `SETUP …/track1` + `PLAY` streamed about 2.1 Mbit/s with no credentials.
+  * The camera's BusyBox 1.22 has **no `stat` applet**. `snapshot.cgi`'s 1 s reuse window used `stat -c %Y … || echo 0`, so it never worked. `date -r FILE +%s` is the replacement.
+  * In this LIVE555 version, closing a client's TCP connection does not delete its session. A client limit must count live connections, or a reconnecting NVR is locked out for 65 s.
+  * The camera has `nohup` but no `setsid`. Restart services from SSH with `nohup … &`, or the background process gets SIGHUP when the session closes.
+* **Reviewer gate worked:** the first `embedded-reviewer` pass returned **NO-GO**. `~RTSPServer()` deletes client sessions after the `ClientLimitRTSPServer` part (and its `std::set`) has been destroyed, so every service restart with a client connected would have double-freed. The fix was a subclass destructor that detaches the sessions. The reviewer also recommended keeping the client on EAGAIN of the framing header (as upstream LIVE555 does), and caught that the overlay binary in the repo was still the vulnerable one.
+* **Deploy:** no reboot. The new files were staged with `.prev` rollback copies and checked by MD5 at every step, then only `20-rtsp-server` was restarted. Checked: one process whose PID matches the pid file, unauthenticated SETUP/PLAY/GET_PARAMETER/TEARDOWN → 401, a 3rd client → 453, the slot freed immediately after a disconnect, and a clean exit (`Exiting....`) when restarting with a client streaming.
+* **Result:** HIL **48/48**. 2 clients × 10 s in about 11 s each; 20 snapshot requests served with 3 hardware captures in 15 s. Camera/repo parity is OK on 35 files.
+* **Refs:** BUG-012, BUG-013, TASK-013, TASK-014, BUG-014.

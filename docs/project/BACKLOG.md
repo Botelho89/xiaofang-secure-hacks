@@ -19,7 +19,9 @@ The single list of everything that is known to be broken, unfinished or not yet 
 | [ANL-001](#anl-001) | P0 | Factory-stock boot order and watchdog behavior | Open |
 | [BUG-011](#bug-011) | P1 | After a warm `reboot -f`, Wi-Fi may be missing and the camera never recovers | Open: found in the 2026-11-28 incident |
 | [ANL-006](#anl-006) | P1 | Why does the RTL8188EUS disappear after a warm reboot? | Open |
-| [BUG-012](#bug-012) | P1 | With 3 simultaneous RTSP clients, some clients hang and timestamps jump | Open: reproduced 2026-11-28 |
+| [TASK-013](#task-013) | P3 | Move hardware snapshots out of the H.264 read thread | Open: deferred on purpose |
+| [TASK-014](#task-014) | P2 | Check in-session RTSP auth with VLC, go2rtc and a real NVR | Open |
+| [BUG-014](#bug-014) | P3 | Unauthenticated SETUP still creates a session that lives 65 s (SETUP flood can exhaust memory) | Open (stock LIVE555 behavior) |
 | [TASK-012](#task-012) | P1 | Persist boot diagnostics (USB/Wi-Fi kernel messages) to the FAT32 partition | Open |
 | [TASK-001](#task-001) | P0 | Validate `prepare_sdcard.sh` on a real card (install and `--recovery`) | Open |
 | [ANL-002](#anl-002) | P1 | Which stock services listen on a factory-stock unit (Telnet, boa, FTP)? | Open |
@@ -89,15 +91,20 @@ Questions:
 
 Collect `dmesg` from a failed boot, which TASK-012 makes possible. On a good cold boot (2026-11-28), `8188eu` loads from the stock `rcS` (`modprobe 8188eu`) before our chroot starts.
 
-<a id="bug-012"></a>
-### BUG-012: With 3 simultaneous RTSP clients, some clients hang and timestamps jump
+<a id="task-013"></a>
+### TASK-013: Move hardware snapshots out of the H.264 read thread
 
-* **Found:** 2026-11-28. HIL went from 46/46 to 44/46 ("Multi-Client RTSP Concurrency" and, as a consequence, "Abandoned RTSP Session Reclamation").
-* **Reproduction (read-only, from a PC):** one `ffmpeg -rtsp_transport tcp -i rtsp://…/unicast -t 10 -f null -` finishes in 10.7 s. Starting three at once, one finishes in 10.6 s and the other two never finish; even `timeout 40` (SIGTERM) didn't stop them. ffmpeg reports `non monotonically increasing dts` on video (stream 0) and audio (stream 1).
-* **What still works:** after the hung clients were killed, the server went back to its idle state (8 fds, 0 connections) through the 65 s reclamation. The camera stayed healthy (12.6 MB free).
-* **Suspects:** clients joining a running `StreamReplicator` get timestamps that are not monotonic, or don't get an SPS/PPS + IDR to start from. Night mode (lower AE frame rate) is a possible factor: the earlier 46/46 run may have been in day mode.
-* **Test tooling:** the HIL message for this test is a fixed string ("3/3 … sustained") even on failure. Make it report which clients failed and how long they took. Also use `timeout -k`, because ffmpeg ignored SIGTERM.
-* **Done when:** 3 clients × 10 s pass 10 times in a row, in both day and night modes.
+Each capture (`snx_process_snapshot_request()`) opens, starts, reads, stops and closes the JPEG codec inside `snx98600_video_read`, freezing every stream twice for about 0.17 s. With the 5 s capture limit (BUG-012) this costs at most about 0.35 s per 5 s, so it was deferred. Moving the capture to its own thread needs evidence that the vendor `snx_codec_*` calls are safe to run concurrently with the H.264 `m2m` path. The stall may also come from the ISP reconfiguring, in which case a thread won't help. Measure first: video gaps with ffprobe while forcing captures.
+
+<a id="task-014"></a>
+### TASK-014: Check in-session RTSP auth with real clients
+
+Since BUG-013, every RTSP command needs Digest auth. ffmpeg (HIL) and `rtsp_probe` are verified. The reviewer checked VLC's LIVE555 client, go2rtc and NVRs in code only. Play the stream with each of them, plus Home Assistant and Frigate, and confirm that GET_PARAMETER keep-alives and TEARDOWN get 200.
+
+<a id="bug-014"></a>
+### BUG-014: Unauthenticated SETUP creates a 65 s session
+
+In stock LIVE555, `handleRequestBytes` creates the `RTSPClientSession` before `handleCmd_SETUP` runs, so a rejected (401) SETUP still leaves a session alive until the 65 s liveness timeout. A flood of SETUPs could exhaust the camera's ~12 MB of free RAM. Also, the 453 "full" answer is sent before authentication (it only reveals that the camera is busy). A fix would delete the session right after a failed auth, or authenticate before the session is created. Found by embedded-reviewer, 2026-11-28.
 
 <a id="task-012"></a>
 ### TASK-012: Persist boot diagnostics to the FAT32 partition
@@ -217,6 +224,8 @@ Each hardware snapshot allocates about 3.1 MB of contiguous DMA memory. Watch fo
 
 | ID | Closed | Title | Commit / notes |
 | :--- | :--- | :--- | :--- |
+| BUG-013 | 2026-11-28 | **Security:** the RTSP stream could be played without a password. LIVE555 2014 authenticated only DESCRIBE, so a raw SETUP + PLAY streamed with no credentials | `XIAOFANG PATCH` in `RTSPServer.cpp` authenticates SETUP and all in-session commands. Verified on the dev unit: unauthenticated SETUP, PLAY, GET_PARAMETER and TEARDOWN all get 401; new HIL Tier 4 test. See the [journal](JOURNAL.md#2026-11-28-bug-012-and-bug-013-fixed-deployed-with-a-reviewer-gate) |
+| BUG-012 | 2026-11-28 | 3 clients + a snapshot burst exceeded the camera's ~7.5 Mbit/s uplink and CPU; slow clients hung forever | Max 2 streaming clients (`-C`, extra ones get 453, slot freed when the connection closes). Slow clients are disconnected instead of abandoned, with a 128 KB TCP send buffer. At most one hardware snapshot every 5 s (server + `snapshot.cgi`, whose window never worked because BusyBox has no `stat`). Tier 7 redefined. HIL 48/48. Snapshot thread split deferred as TASK-013 |
 | TASK-002 | 2026-11-28 | Deploy the one-shot `wifi.txt` `pivot_boot.sh` to the dev unit | MD5 parity restored (`1e56dd1b…`). On hardware, `wifi.txt` was applied once and deleted, and the next boot kept the config. HIL 44/46: both failures are BUG-012, unrelated. The deploy reboot caused the [incident](JOURNAL.md#2026-11-28-incident-remote-reboot-left-the-camera-offline-until-a-power-cycle) |
 | BUG-007 | 2026-11-28 | `wifi.txt` was re-applied on every boot, overwriting Wi-Fi changes made in the web console and leaving the password on FAT32 | Fixed in `pivot_boot.sh` (one-shot), deployed and verified on the dev unit (TASK-002) |
 | BUG-008 | 2026-11-28 | `prepare_sdcard.sh` host-disk guard missed LVM/NVMe roots (`sed` stripping, `lsblk -s` tree glyphs) | Rewritten with `lsblk -nrso` |

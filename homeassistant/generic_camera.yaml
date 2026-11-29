@@ -3,6 +3,10 @@
 #
 # RTSP authentication is ON by default (user "admin", password "ismart12").
 # Replace the password with the one you set on the camera's "Camera & RTSP" page.
+#
+# The camera serves at most 2 simultaneous RTSP clients (a 3rd gets
+# "453 Not Enough Bandwidth"). Prefer one restreamer such as go2rtc in front
+# of all viewers.
 
 camera:
   - platform: generic
