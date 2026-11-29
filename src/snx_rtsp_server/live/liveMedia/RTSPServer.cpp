@@ -989,24 +989,40 @@ void RTSPServer::RTSPClientConnection::handleRequestBytes(int newBytesRead) {
 	handleCmd_DESCRIBE(urlPreSuffix, urlSuffix, (char const*)fRequestBuffer);
       } else if (strcmp(cmdName, "SETUP") == 0) {
 		printf("RTSP SETUP received\n");
-	if (!requestIncludedSessionId) {
-	  // No session id was present in the request.  So create a new "RTSPClientSession" object
-	  // for this request.  Choose a random (unused) 32-bit integer for the session id
-	  // (it will be encoded as a 8-digit hex number).  (We avoid choosing session id 0,
-	  // because that has a special use (by "OnDemandServerMediaSubsession").)
-	  u_int32_t sessionId;
-	  do {
-	    sessionId = (u_int32_t)our_random32();
-	    sprintf(sessionIdStr, "%08X", sessionId);
-	  } while (sessionId == 0 || fOurServer.fClientSessions->Lookup(sessionIdStr) != NULL);
-	  clientSession = fOurServer.createNewClientSession(sessionId);
-	  fOurServer.fClientSessions->Add(sessionIdStr, clientSession);
-	}
-	if (clientSession != NULL) {
-	  clientSession->handleCmd_SETUP(this, urlPreSuffix, urlSuffix, (char const*)fRequestBuffer);
-	  playAfterSetup = clientSession->fStreamAfterSETUP;
+	// XIAOFANG PATCH (BUG-013 / BUG-014): authenticate SETUP before creating
+	// an RTSPClientSession or checking the client limit, so unauthenticated
+	// SETUP gets 401 immediately without leaking a 65 s session or returning 453.
+	if (!authenticationOK("SETUP", urlSuffix, (char const*)fRequestBuffer)) {
+	  // authenticationOK() already populated fResponseBuffer with 401.
 	} else {
+	  if (!requestIncludedSessionId) {
+	    // No session id was present in the request.  So create a new "RTSPClientSession" object
+	    // for this request.  Choose a random (unused) 32-bit integer for the session id
+	    // (it will be encoded as a 8-digit hex number).  (We avoid choosing session id 0,
+	    // because that has a special use (by "OnDemandServerMediaSubsession").)
+	    u_int32_t sessionId;
+	    do {
+	      sessionId = (u_int32_t)our_random32();
+	      sprintf(sessionIdStr, "%08X", sessionId);
+	    } while (sessionId == 0 || fOurServer.fClientSessions->Lookup(sessionIdStr) != NULL);
+	    clientSession = fOurServer.createNewClientSession(sessionId);
+	    fOurServer.fClientSessions->Add(sessionIdStr, clientSession);
+	  }
+	  if (clientSession != NULL) {
+	    clientSession->handleCmd_SETUP(this, urlPreSuffix, urlSuffix, (char const*)fRequestBuffer);
+	    playAfterSetup = clientSession->fStreamAfterSETUP;
+	    // XIAOFANG PATCH (BUG-014): if a newly created session failed SETUP
+	    // (e.g. 453 client limit, 404 not found, 400 bad request) and never
+	    // bound to a ServerMediaSession, delete it immediately instead of
+	    // holding an empty session for 65 s.
+	    if (!requestIncludedSessionId && clientSession->fOurServerMediaSession == NULL) {
+	      delete clientSession;
+	      clientSession = NULL;
+	      playAfterSetup = False;
+	    }
+	  } else {
 	    handleCmd_sessionNotFound();
+	  }
 	}
       } else if (strcmp(cmdName, "TEARDOWN") == 0
 		 || strcmp(cmdName, "PLAY") == 0
@@ -1483,10 +1499,8 @@ void RTSPServer::RTSPClientSession
   // in the special case where we have only a single track.  I.e., in this case, we also handle:
   //    "urlPreSuffix" is empty and "urlSuffix" is the session (stream) name, or
   //    "urlPreSuffix" concatenated with "urlSuffix" (with "/" inbetween) is the session (stream) name.
-  // XIAOFANG PATCH (BUG-013): this LIVE555 release only authenticated DESCRIBE,
-  // so a client could skip it and SETUP/PLAY the stream without credentials.
-  // Require the same Digest authentication for SETUP.
-  if (!ourClientConnection->authenticationOK("SETUP", urlSuffix, fullRequestStr)) return;
+  // XIAOFANG PATCH (BUG-013 / BUG-014): SETUP Digest authentication now runs
+  // in handleRequestBytes() before creating RTSPClientSession.
 
   char const* streamName = urlPreSuffix; // in the normal case
   char const* trackId = urlSuffix; // in the normal case

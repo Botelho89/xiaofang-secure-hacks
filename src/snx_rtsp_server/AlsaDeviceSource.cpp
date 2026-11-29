@@ -20,16 +20,27 @@
 #include "AlsaDeviceSource.h"
 
 // ---------------------------------
-// V4L2 FramedSource Stats
+// ALSA FramedSource Stats
 // ---------------------------------
+static const int ALSA_STATS_LOG_INTERVAL_SEC = 60;
+
 int  AlsaDeviceSource::Stats::notify(int tv_sec, int framesize)
 {
 	m_fps++;
 	m_size+=framesize;
-	if (tv_sec != m_fps_sec)
+	if (m_fps_sec == 0)
 	{
-		//LOG(INFO) << m_msg  << "tv_sec:" <<   tv_sec << " fps:" << m_fps << " bandwidth:"<< (m_size/128) << "kbps\n";
-		fprintf(stderr, "audio %s tv_sec: %d, framecount: %d, bitrate: %d kbps\n", m_msg.c_str(), tv_sec, m_fps, (m_size/128));		
+		m_fps_sec = tv_sec;
+	}
+	else if (tv_sec < m_fps_sec || (tv_sec - m_fps_sec) >= ALSA_STATS_LOG_INTERVAL_SEC)
+	{
+		int elapsed = tv_sec - m_fps_sec;
+		if (elapsed > 0)
+		{
+			fprintf(stderr, "audio %s tv_sec: %d, framecount: %d, bitrate: %d kbps\n",
+			        m_msg.c_str(), tv_sec, m_fps / elapsed,
+			        (int)((long long)m_size / (128LL * elapsed)));
+		}
 		m_fps_sec = tv_sec;
 		m_fps = 0;
 		m_size = 0;

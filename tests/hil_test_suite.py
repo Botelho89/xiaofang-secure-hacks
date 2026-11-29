@@ -390,8 +390,8 @@ def test_tier4_rtsp_native():
     record_test("RTSP Live Stream Capture & Frame Telemetry", "Tier 4", passed, detail, dt)
 
 def test_tier4_unauthenticated_setup():
-    """BUG-013: stock LIVE555 2014 only authenticated DESCRIBE, so a client
-    could skip it, SETUP + PLAY, and watch without a password."""
+    """BUG-013 / BUG-014: unauthenticated SETUP must be rejected with 401
+    immediately without creating a 65 s RTSPClientSession."""
     t0 = time.time()
     try:
         status = rtsp_probe.unauthenticated_setup_status(CAM_IP, RTSP_PORT, RTSP_PATH)
@@ -400,6 +400,24 @@ def test_tier4_unauthenticated_setup():
     passed = " 401 " in f" {status} "
     record_test("RTSP SETUP Without Credentials Rejected (BUG-013)", "Tier 4", passed,
                 f"unauthenticated SETUP -> {status}", (time.time() - t0) * 1000)
+
+    # BUG-014: burst of unauthenticated SETUPs must all return 401 and leave
+    # zero extra sockets/FDs or RSS jump on the daemon.
+    t1 = time.time()
+    base_fds, _ = _rtsp_server_state()
+    statuses = []
+    for _ in range(12):
+        try:
+            statuses.append(rtsp_probe.unauthenticated_setup_status(CAM_IP, RTSP_PORT, RTSP_PATH))
+        except Exception as e:
+            statuses.append(f"error: {e}")
+    end_fds, end_active = _rtsp_server_state()
+    all_401 = all(" 401 " in f" {s} " for s in statuses)
+    no_leak = (base_fds is not None and end_fds == base_fds and not end_active)
+    record_test("RTSP Unauthenticated SETUP Burst No Session Leak (BUG-014)", "Tier 4",
+                all_401 and no_leak,
+                f"{sum(' 401 ' in f' {s} ' for s in statuses)}/12 returned 401; fds {base_fds} -> {end_fds}",
+                (time.time() - t1) * 1000)
 
 # ==============================================================================
 # TIER 5: Web Management & Snapshot CGI Integrity / Fuzzing / Authentication
@@ -680,14 +698,17 @@ def test_tier7_stress_and_soak():
             ok, err = False, "timed out after 30 s"
         return client_id, ok, time.time() - t_start, err
 
-    # One client more than allowed must be refused with 453 while the others stream
+    # One client more than allowed must be refused with 453 while the others stream,
+    # and an unauthenticated 3rd client must still get 401 before 453 (BUG-014).
     def run_extra_client():
-        time.sleep(4)
+        time.sleep(2)
         try:
-            return rtsp_probe.setup_status(host=CAM_IP, port=RTSP_PORT, path=RTSP_PATH,
+            unauth = rtsp_probe.unauthenticated_setup_status(CAM_IP, RTSP_PORT, RTSP_PATH)
+            auth = rtsp_probe.setup_status(host=CAM_IP, port=RTSP_PORT, path=RTSP_PATH,
                                            user=RTSP_USER, password=RTSP_PASS)
+            return auth, unauth
         except Exception as e:
-            return f"error: {e}"
+            return f"error: {e}", f"error: {e}"
 
     snap_opener, _, _ = _new_web_opener()
 
@@ -732,7 +753,7 @@ def test_tier7_stress_and_soak():
         f_http = executor.submit(run_http_burst)
 
         stream_res = [f.result() for f in f_streams]
-        extra_status = f_extra.result() if f_extra else "n/a"
+        extra_status, extra_unauth = f_extra.result() if f_extra else ("n/a", "n/a")
         snap_ok, snap_elapsed = f_snap.result()
         http_ok = f_http.result()
 
@@ -745,9 +766,9 @@ def test_tier7_stress_and_soak():
     record_test(f"Multi-Client RTSP Concurrency ({n_clients} clients x 10s)", "Tier 7", streams_ok,
                 f"{detail} (limit {max_wall_s:.0f}s each)", soak_duration)
 
-    limit_ok = " 453 " in f" {extra_status} "
+    limit_ok = (" 453 " in f" {extra_status} ") and (" 401 " in f" {extra_unauth} ")
     record_test(f"RTSP Client Limit Enforced (client #{n_clients + 1} refused)", "Tier 7", limit_ok,
-                f"extra client SETUP -> {extra_status}", 0)
+                f"auth SETUP -> {extra_status}; unauth SETUP -> {extra_unauth}", 0)
 
     try:
         new_caps = int(caps_after.strip() or 0) - int(caps_before.strip() or 0)
@@ -792,13 +813,16 @@ def test_tier7_stress_and_soak():
     test_tier7_abandoned_session_reclamation()
 
 def _rtsp_server_state():
-    """(open fd count, encoder active?) of the RTSP daemon. The encoder is
-    active while per-second 'out tv_sec' stats keep landing in /tmp/rtsp.log."""
+    """(open fd count, session active?) of the RTSP daemon. When idle, the
+    daemon holds only 1 socket (the TCP port 554 listener); any active or
+    abandoned-but-unreclaimed client session holds additional RTP/RTCP or
+    client TCP sockets."""
     cmd = ("P=$(pidof snx_rtsp_server_auth || pidof snx_rtsp_server); "
-           "a=$(grep '^out tv_sec' /tmp/rtsp.log | tail -n 1); sleep 4; "
-           "b=$(grep '^out tv_sec' /tmp/rtsp.log | tail -n 1); "
-           "echo \"$(ls /proc/$P/fd | wc -l) $([ \"$a\" = \"$b\" ] && echo idle || echo active)\"")
-    _, out, _ = run_ssh(cmd, timeout=20)
+           "[ -n \"$P\" ] || exit 1; "
+           "fds=$(ls /proc/$P/fd | wc -l); "
+           "socks=$(ls -l /proc/$P/fd | grep -c 'socket:'); "
+           "echo \"$fds $([ \"$socks\" -gt 1 ] && echo active || echo idle)\"")
+    _, out, _ = run_ssh(cmd, timeout=15)
     parts = out.split()
     if len(parts) != 2 or not parts[0].isdigit():
         return None, None

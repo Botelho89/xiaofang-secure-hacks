@@ -13,22 +13,22 @@ Make the project installable by other people with **factory-stock** cameras, not
 
 ## Last session (2026-11-29)
 
-* Helped fix GitHub `GH007` private-email push block (`76be4d6` amended and pushed to `origin/master`).
-* Evaluated flash (`mtd2`) vs. MicroSD OTA updates: kept flash writes deferred (`TASK-011`) until `BUG-011`, `TASK-005`, and `ANL-003` are settled, and built the MicroSD firmware update system (**TASK-015**):
-  * [`scripts/build_release.sh`](../../scripts/build_release.sh) + `make release` (`build/releases/xiaofang-os-<version>.tar.gz`, `MANIFEST` + `SHA1SUMS`, user secrets/configs excluded).
-  * [`fang-update`](../../custom_os/rootfs_overlay/usr/bin/fang-update) (`verify`, `apply`, `rollback`, `status`) with strict BusyBox 1.22 ash compatibility, pre/post-extraction path protection, `.new` + MD5 atomic installs, `/var/updates/backup/prev` rollback, and selective `nohup` service restarts (zero reboot).
-  * [`/www/cgi-bin/update`](../../custom_os/rootfs_overlay/www/cgi-bin/update) streaming upload endpoint + **Firmware Update (MicroSD)** card in [`system`](../../custom_os/rootfs_overlay/www/cgi-bin/system), plus [`scripts/deploy_update.sh`](../../scripts/deploy_update.sh) and [`tests/test_update.sh`](../../tests/test_update.sh).
-* Reviewed by `embedded-reviewer` (initial `NO-GO` caught 7 real BusyBox/path/JSON issues -> all fixed and verified -> `GO WITH CONDITIONS`).
-* Deployed to `192.168.10.110` with no reboot and 100% MD5 parity; live HTTP `POST /cgi-bin/update?action=verify` passed with `xiaofang-os-1.0+76be4d6.tar.gz` (`556,662` bytes); `make test` passed (3 C++ suites + 11 `test_update.sh` checks); `make hil_test` passed **51/51** (after 1 transient Wi-Fi Tier 7 stall on the first run). `TASK-015` closed.
+* Closed **BUG-004**, **BUG-014**, and **BUG-002** in one RTSP rebuild (reviewed by `embedded-reviewer` -> `GO WITH CONDITIONS`, deployed to `192.168.10.110` with zero reboot and MD5 `a9707c91b9a152ef2d9a05f91f3f0d30`):
+  * **BUG-004:** `src/snx_rtsp_server/build.sh` now uses a private `build/compat_inc/bits/typesizes.h` override (`-I`) instead of `sed -i` on the shared toolchain, and drops the legacy `-Wl,-rpath,/media/mmcblk0p2/data/usr/lib/rtsp_lib`.
+  * **BUG-014:** `RTSPServer.cpp` now authenticates `SETUP` in `handleRequestBytes()` before `createNewClientSession()` and immediately deletes newly created sessions that fail without binding `fOurServerMediaSession`; `ClientLimitRTSPServer.cpp` logs client release cleanly. Verified live: 12-request unauthenticated `SETUP` burst returns `12/12` `401` with `fds 7 -> 7`, and an unauthenticated 3rd client gets `401` (while authenticated 3rd gets `453`).
+  * **BUG-002:** `Stats::notify` in `V4l2DeviceSource.cpp` and `AlsaDeviceSource.cpp` rate-limited from 1 s to 60 s (cutting `/tmp/rtsp.log` writes 60×; full 3-minute HIL run produced 35 lines); HIL `_rtsp_server_state()` switched from log polling to `/proc/$P/fd` socket count.
+  * **BUG-003 investigated:** `strings libsnx_rc.so` confirmed it looks for `/etc/rc/rc.ini` (which stock 3.0.3.56 does not ship either); marked cosmetic.
+* `make test` passed (4/4 suites); `make hil_test` passed **52/52 (100.0%)** in `187.99 s`.
+* **Earlier today (2026-11-29):** fixed GitHub `GH007` private-email push block (`76be4d6`), built and deployed **TASK-015** (MicroSD firmware update system with rollback: `5fafaf9`, `ea06fe5`, `26096ed`, HIL 51/51).
 * **Earlier session (2026-11-28):** usability review (`07c05e8`, `4f1397b`), `BUG-001` found, `TASK-002` done, remote-reboot incident (`6498ba9` / `BUG-011`), `BUG-012` & `BUG-013` fixed and deployed (`b8286fd`, `388b7a2`).
 
 ## Next steps (in order)
 
-1. **[TASK-014](BACKLOG.md#task-014):** play the stream with VLC, go2rtc, Home Assistant and Frigate. Confirm that each one authenticates SETUP/PLAY, that GET_PARAMETER keep-alives and TEARDOWN get 200, and that a 3rd client gets 453 without breaking the other two. No camera change needed (not critical).
-2. **[BUG-011](BACKLOG.md#bug-011) + [TASK-012](BACKLOG.md#task-012):** boot diagnostics on FAT32, then Wi-Fi recovery in `01-network`. Both are critical changes: reviewer first, and reboot only with the user next to the camera.
+1. **[BUG-011](BACKLOG.md#bug-011) + [TASK-012](BACKLOG.md#task-012) + [BUG-006](BACKLOG.md#bug-006):** boot diagnostics on FAT32, Wi-Fi recovery in `01-network`, and sensor auto-detect guard in `rcS`. Critical boot-chain changes: `embedded-reviewer` first, and reboot test **only when the user confirms they are next to the camera**.
+2. **[TASK-014](BACKLOG.md#task-014):** play the stream with VLC, go2rtc, Home Assistant and Frigate. Confirm that each one authenticates SETUP/PLAY, that GET_PARAMETER keep-alives and TEARDOWN get 200, and that a 3rd client gets 453 without breaking the other two.
 3. **[TASK-001](BACKLOG.md#task-001):** run `prepare_sdcard.sh` (both modes) on a real card.
 4. **[BUG-001](BACKLOG.md#bug-001) / [ANL-001](BACKLOG.md#anl-001):** get access to a factory-stock camera.
-5. Lower priority: [BUG-014](BACKLOG.md#bug-014) (rejected SETUP leaves a 65 s session), [TASK-013](BACKLOG.md#task-013) (snapshot thread split).
+5. Lower priority: [TASK-013](BACKLOG.md#task-013) (snapshot thread split), [TASK-006](BACKLOG.md#task-006) (DHCP hostname).
 
 ## Blockers
 
@@ -48,7 +48,7 @@ Make the project installable by other people with **factory-stock** cameras, not
 
 ### Verification baseline
 
-**Latest run (2026-11-29, after TASK-015 deploy): 51/51 (100.0%)** in `155.41 s` (adds the 3 Tier 5 `/cgi-bin/update` auth/CSRF/status checks to the 48/48 BUG-012/013 baseline). Tier 7: 2 clients `11.6 s` each, client #3 refused with `453 Not Enough Bandwidth`, `20/20` snapshots in `15.9 s` with 3 hardware captures, `25/25` HTTP status requests, net RAM delta `28 KB` with `0` zombies, abandoned session reclaimed (`fds 7 -> 11 -> 7`, encoder `active -> idle`). Live HTTP `POST /cgi-bin/update?action=verify` also verified against `build/releases/xiaofang-os-1.0+76be4d6.tar.gz` (`556,662` bytes).
+**Latest run (2026-11-29, after BUG-004/014/002 deploy): 52/52 (100.0%)** in `187.99 s` (adds Tier 4 BUG-014 12-request unauthenticated `SETUP` burst check and Tier 7 `401`-before-`453` ordering check). Tier 4: `12/12` unauthenticated `SETUP` returned `401` (`fds 7 -> 7`). Tier 7: 2 clients `11.7 s` each, authenticated client #3 refused with `453 Not Enough Bandwidth` while unauthenticated #3 received `401 Unauthorized`, `20/20` snapshots in `20.7 s` with 4 hardware captures, `25/25` HTTP status requests, net RAM delta `328 KB` with `0` zombies, abandoned session reclaimed (`fds 7 -> 11 -> 7`, encoder `active -> idle`). `/tmp/rtsp.log` logged only 35 lines across the entire 3-minute run.
 
 * **Host Unit Tests (`make test`):** **4/4 suites PASSED** (`test_alaw`, `test_dsp_filter`, `test_h264_sps`, and `test_update.sh` 11/11 checks).
 * **HIL Qualification Suite (`make hil_test` against `192.168.10.110`):** **46/46 PASSED (100.0%)** in `161.46s` across all 7 tiers:

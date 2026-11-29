@@ -11,6 +11,7 @@ PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 BUILD_DIR="$SCRIPT_DIR/build"
 BUILD_OBJS="$BUILD_DIR/objs"
 BUILD_LIVE="$BUILD_DIR/live"
+BUILD_COMPAT_INC="$BUILD_DIR/compat_inc"
 OUTPUT_BIN="$BUILD_DIR/snx_rtsp_server"
 
 # Toolchain paths
@@ -31,13 +32,9 @@ STRIP="${CROSS_COMPILE}strip"
 # patchelf: honor $PATCHELF, then a system install, then the vendored copy
 PATCHELF="${PATCHELF:-$(command -v patchelf 2>/dev/null || echo "$SCRIPT_DIR/tools/patchelf")}"
 
-# Ensure 32-bit time_t ABI compatibility with Linux 2.6.35 kernel and uClibc 0.9.33
+# Sysroot header source for private 32-bit time_t ABI override (BUG-004:
+# never mutate the shared toolchain sysroot in place).
 SYSROOT_TYPESIZES="$TOOLCHAIN/../arm-buildroot-linux-uclibcgnueabi/sysroot/usr/include/bits/typesizes.h"
-if [ -f "$SYSROOT_TYPESIZES" ] && grep -q "__TIME_T_TYPE.*__S64_TYPE" "$SYSROOT_TYPESIZES"; then
-    echo "[*] Setting 32-bit time_t ABI in toolchain headers for target compatibility..."
-    sed -i 's/#define __TIME_T_TYPE\t\t__S64_TYPE/#define __TIME_T_TYPE\t\t__SLONGWORD_TYPE/' "$SYSROOT_TYPESIZES"
-    sed -i 's/#define __SUSECONDS_T_TYPE\t__S64_TYPE/#define __SUSECONDS_T_TYPE\t__SLONGWORD_TYPE/' "$SYSROOT_TYPESIZES"
-fi
 
 # Proprietary Sonix hardware libraries from rootfs overlay
 RTSP_LIB_DIR="$PROJECT_ROOT/custom_os/rootfs_overlay/usr/lib"
@@ -63,10 +60,23 @@ rm -rf "$BUILD_DIR"
 mkdir -p "$BUILD_OBJS"
 mkdir -p "$BUILD_LIVE"
 
+# Create private 32-bit time_t ABI override inside build/ (Linux 2.6.35 / uClibc 0.9.33)
+COMPAT_INC_FLAG=""
+if [ -f "$SYSROOT_TYPESIZES" ]; then
+    mkdir -p "$BUILD_COMPAT_INC/bits"
+    sed -e 's/#define __TIME_T_TYPE[[:space:]]\+__S64_TYPE/#define __TIME_T_TYPE\t\t__SLONGWORD_TYPE/' \
+        -e 's/#define __SUSECONDS_T_TYPE[[:space:]]\+__S64_TYPE/#define __SUSECONDS_T_TYPE\t__SLONGWORD_TYPE/' \
+        "$SYSROOT_TYPESIZES" > "$BUILD_COMPAT_INC/bits/typesizes.h"
+    COMPAT_INC_FLAG="-I$BUILD_COMPAT_INC"
+fi
+
 # 2. Build LIVE555 in isolated build environment
 echo ""
 echo "[*] [1/4] Compiling LIVE555 Media Server in build/live/ ..."
 cp -r "$SCRIPT_DIR/live/"* "$BUILD_LIVE/"
+if [ -n "$COMPAT_INC_FLAG" ]; then
+    sed -i "s|^COMPILE_OPTS =|COMPILE_OPTS = $COMPAT_INC_FLAG |" "$BUILD_LIVE/config.armlinux"
+fi
 cd "$BUILD_LIVE"
 ./genMakefiles armlinux > /dev/null
 make -j"$(nproc)" > /dev/null 2>&1
@@ -92,6 +102,7 @@ echo ""
 echo "[*] [2/4] Compiling C/C++ sources in build/objs/ ..."
 
 INC_FLAGS=(
+    ${COMPAT_INC_FLAG:+"$COMPAT_INC_FLAG"}
     -I"$SCRIPT_DIR/include"
     -I"$BUILD_LIVE/BasicUsageEnvironment/include"
     -I"$BUILD_LIVE/groupsock/include"
@@ -145,7 +156,6 @@ $CXX -o "$OUTPUT_BIN" \
     "$BUILD_OBJS"/*.o \
     "${LIVE_LIBS[@]}" \
     -L"$RTSP_LIB_DIR" \
-    -Wl,-rpath,/media/mmcblk0p2/data/usr/lib/rtsp_lib \
     -Wl,--allow-shlib-undefined \
     -lsnx_vc -lsnx_rc -lsnx_isp -lsnx_audio -lasound \
     -static-libstdc++ -static-libgcc \

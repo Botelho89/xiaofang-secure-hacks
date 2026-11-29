@@ -95,9 +95,12 @@ ClientLimitRTSPServer::LimitedClientSession::LimitedClientSession(ClientLimitRTS
 ClientLimitRTSPServer::LimitedClientSession::~LimitedClientSession()
 {
 	if (m_link != NULL) {
+		std::string peer = m_link->peer;
 		m_server.m_admitted.erase(this);
 		releaseLink(m_link);
 		m_link = NULL;
+		fprintf(stderr, "[rtsp] client %s released (%u/%u)\n",
+		        peer.c_str(), m_server.activeStreamingClients(), m_server.m_maxClients);
 	}
 }
 
@@ -130,7 +133,8 @@ void ClientLimitRTSPServer::LimitedClientSession::handleCmd_SETUP(RTSPServer::RT
 		return;
 	}
 
-	// Authentication (XIAOFANG PATCH BUG-013) and stream setup happen in the base.
+	// Authentication (XIAOFANG PATCH BUG-013/BUG-014) already ran in
+	// handleRequestBytes() before session creation; stream setup happens in base.
 	RTSPServer::RTSPClientSession::handleCmd_SETUP(ourClientConnection, urlPreSuffix, urlSuffix, fullRequestStr);
 
 	if (m_link == NULL && conn != NULL && hasActiveStream()) {
