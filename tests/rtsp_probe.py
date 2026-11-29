@@ -286,6 +286,19 @@ def unauthenticated_status(host, port, path, timeout=5.0):
         c.close()
 
 
+def unauthenticated_setup_status(host, port, path, timeout=5.0):
+    """SETUP the first track WITHOUT a prior DESCRIBE and without credentials.
+    Stock LIVE555 2014 only authenticated DESCRIBE, so this returned 200 and
+    the stream could be played without a password (BUG-013)."""
+    c = RtspClient(host, port, path, user=None, timeout=timeout)
+    try:
+        status, _, _ = c.request("SETUP", f"rtsp://{host}:{port}/{path}/track1",
+                                 "Transport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n")
+        return status
+    finally:
+        c.close()
+
+
 def probe(seconds=10.0, keepalive=None, teardown=True, **conn):
     """Full session: DESCRIBE/SETUP/PLAY, read media, then TEARDOWN (or drop
     the socket when teardown=False). Returns a report dict."""

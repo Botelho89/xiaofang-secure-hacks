@@ -387,6 +387,18 @@ def test_tier4_rtsp_native():
         passed, detail = False, "missing video or audio packets"
     record_test("RTSP Live Stream Capture & Frame Telemetry", "Tier 4", passed, detail, dt)
 
+def test_tier4_unauthenticated_setup():
+    """BUG-013: stock LIVE555 2014 only authenticated DESCRIBE, so a client
+    could skip it, SETUP + PLAY, and watch without a password."""
+    t0 = time.time()
+    try:
+        status = rtsp_probe.unauthenticated_setup_status(CAM_IP, RTSP_PORT, RTSP_PATH)
+    except Exception as e:
+        status = f"error: {e}"
+    passed = " 401 " in f" {status} "
+    record_test("RTSP SETUP Without Credentials Rejected (BUG-013)", "Tier 4", passed,
+                f"unauthenticated SETUP -> {status}", (time.time() - t0) * 1000)
+
 # ==============================================================================
 # TIER 5: Web Management & Snapshot CGI Integrity / Fuzzing / Authentication
 # ==============================================================================
@@ -763,6 +775,7 @@ def main():
     test_tier2_static_analysis()
     test_tier3_network_audit()
     test_tier4_rtsp_pipeline()
+    test_tier4_unauthenticated_setup()
     test_tier5_web_and_snapshot()
     test_tier6_hardware_peripherals()
     test_tier7_stress_and_soak()

@@ -1483,6 +1483,11 @@ void RTSPServer::RTSPClientSession
   // in the special case where we have only a single track.  I.e., in this case, we also handle:
   //    "urlPreSuffix" is empty and "urlSuffix" is the session (stream) name, or
   //    "urlPreSuffix" concatenated with "urlSuffix" (with "/" inbetween) is the session (stream) name.
+  // XIAOFANG PATCH (BUG-013): this LIVE555 release only authenticated DESCRIBE,
+  // so a client could skip it and SETUP/PLAY the stream without credentials.
+  // Require the same Digest authentication for SETUP.
+  if (!ourClientConnection->authenticationOK("SETUP", urlSuffix, fullRequestStr)) return;
+
   char const* streamName = urlPreSuffix; // in the normal case
   char const* trackId = urlSuffix; // in the normal case
   char* concatenatedStreamName = NULL; // in the normal case
@@ -1751,6 +1756,10 @@ void RTSPServer::RTSPClientSession
   // - an aggregated operation, if "urlSuffix" is the session (stream) name,
   //   or "urlPreSuffix" is the session (stream) name, and "urlSuffix" is empty,
   //   or "urlPreSuffix" and "urlSuffix" are both nonempty, but when concatenated, (with "/") form the session (stream) name.
+  // XIAOFANG PATCH (BUG-013): authenticate every in-session command too
+  // (PLAY, PAUSE, TEARDOWN, GET_PARAMETER, SET_PARAMETER).
+  if (!ourClientConnection->authenticationOK(cmdName, urlSuffix, fullRequestStr)) return;
+
   // Begin by figuring out which of these it is:
   ServerMediaSubsession* subsession;
   

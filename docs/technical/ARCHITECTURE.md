@@ -240,5 +240,6 @@ Legacy community hacks (such as original `fang-hacks` from 2016) suffered from s
    * Rewrote CGI backends with strict parameter type checking, completely eliminating `eval` usage.
 4. **RTSP Digest Authentication:**
    * Replaced unauthenticated streams with [`snx_rtsp_server_auth`](../../src/snx_rtsp_server/main.cpp), enforcing RFC 2617 credentials (`-A user:pass`).
+   * The vendored LIVE555 (2014.07.04) only checked credentials on DESCRIBE, so a client could skip it and SETUP/PLAY the stream without a password (BUG-013, found 2026-11-28). It is patched to authenticate SETUP and every in-session command (PLAY, PAUSE, TEARDOWN, GET/SET_PARAMETER). HIL Tier 4 checks that an unauthenticated SETUP gets `401`.
 5. **Closing Insecure Ports:**
    * Unauthenticated Telnet (port 23) and anonymous FTP (port 21) are stopped and disabled in favor of encrypted SSH (`dropbear`, port 22).
