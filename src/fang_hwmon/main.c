@@ -22,10 +22,13 @@
 #include <string.h>
 #include <syslog.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+
+#include "osd_font.h"
 
 #define CONF_FILE       "/etc/camera.conf"
 #define MODE_FILE       "/var/run/wifi_mode"
@@ -295,14 +298,158 @@ static void write_pidfile(const char *path)
 	}
 }
 
+/* Read a KEY=value entry from /etc/camera.conf (strips optional quotes). */
+static int read_conf_value(const char *key, char *out, size_t out_sz)
+{
+	FILE *f = fopen(CONF_FILE, "r");
+	if (!f) return -1;
+
+	size_t klen = strlen(key);
+	char line[256];
+	int found = -1;
+	while (fgets(line, sizeof(line), f)) {
+		if (strncmp(line, key, klen) == 0 && line[klen] == '=') {
+			char *val = line + klen + 1;
+			val[strcspn(val, "\r\n")] = '\0';
+			size_t len = strlen(val);
+			if (len >= 2 && ((val[0] == '"' && val[len - 1] == '"') ||
+			                 (val[0] == '\'' && val[len - 1] == '\''))) {
+				val[len - 1] = '\0';
+				val++;
+			}
+			snprintf(out, out_sz, "%.*s", (int)(out_sz - 1), val);
+			found = 0;
+		}
+	}
+	fclose(f);
+	return found;
+}
+
+static int write_proc_bytes(const char *path, const void *buf, size_t len)
+{
+	int fd = open(path, O_WRONLY);
+	if (fd < 0) return -1;
+	ssize_t n = write(fd, buf, len);
+	close(fd);
+	return (n == (ssize_t)len) ? 0 : -1;
+}
+
+/* Propagate /etc/TZ offset into Linux kernel sys_tz so snx_isp OSD timestamp
+ * reflects local time instead of UTC. */
+static void sync_kernel_timezone(void)
+{
+	FILE *f = fopen("/etc/TZ", "r");
+	if (f) {
+		char tzbuf[64];
+		if (fgets(tzbuf, sizeof(tzbuf), f)) {
+			tzbuf[strcspn(tzbuf, "\r\n")] = '\0';
+			if (tzbuf[0] != '\0') {
+				setenv("TZ", tzbuf, 1);
+			}
+		}
+		fclose(f);
+	}
+	tzset();
+	struct timezone tz;
+	tz.tz_minuteswest = (int)(timezone / 60);
+	tz.tz_dsttime = 0;
+	settimeofday(NULL, &tz);
+}
+
+static int find_glyph_index(char c)
+{
+	const char *p = strchr(OSD_FONT_CHARSET, c);
+	if (!p) p = strchr(OSD_FONT_CHARSET, ' ');
+	return p ? (int)(p - OSD_FONT_CHARSET) : 0;
+}
+
+/* Configure Sonix SN98600 ISP OSD channel 0 from /etc/camera.conf (BUG-016). */
+static int apply_osd_from_conf(void)
+{
+	if (access("/proc/isp/osd/0/enable", W_OK) != 0) {
+		return 0;
+	}
+
+	char osd_en[16] = "0x0";
+	char osd_txt[64] = "";
+	read_conf_value("ISP_OSD", osd_en, sizeof(osd_en));
+	read_conf_value("ISP_OSD_TXT", osd_txt, sizeof(osd_txt));
+
+	if (strcmp(osd_en, "0x1") != 0 && strcmp(osd_en, "1") != 0) {
+		write_sysfs("/proc/isp/osd/0/enable", "0x0\n");
+		return 0;
+	}
+
+	sync_kernel_timezone();
+
+	/* Uppercase custom text and filter to supported font charset */
+	char upper_txt[48];
+	size_t ulen = 0;
+	for (size_t i = 0; osd_txt[i] != '\0' && ulen < sizeof(upper_txt) - 2; i++) {
+		char c = osd_txt[i];
+		if (c >= 'a' && c <= 'z') c = (char)(c - ('a' - 'A'));
+		if (strchr(OSD_FONT_CHARSET, c) != NULL) {
+			upper_txt[ulen++] = c;
+		}
+	}
+	/* Trim trailing spaces and append single separator space before timestamp */
+	while (ulen > 0 && upper_txt[ulen - 1] == ' ') ulen--;
+	if (ulen > 0) upper_txt[ulen++] = ' ';
+	upper_txt[ulen] = '\0';
+
+	/* Build dynamic 32-char template (hardware requires exact 2048B = 32 x 64B font):
+	 * first 14 chars cover the kernel timestamp; remaining 18 slots hold unique custom chars. */
+	char tpl[33];
+	const char *base = "0123456789/: -";
+	size_t tlen = strlen(base);
+	memcpy(tpl, base, tlen);
+	tpl[tlen] = '\0';
+
+	for (size_t i = 0; i < ulen && tlen < 32; i++) {
+		if (strchr(tpl, upper_txt[i]) == NULL) {
+			tpl[tlen++] = upper_txt[i];
+			tpl[tlen] = '\0';
+		}
+	}
+	while (tlen < 32) {
+		tpl[tlen++] = ' ';
+	}
+	tpl[32] = '\0';
+
+	uint8_t font_buf[32 * OSD_GLYPH_BYTES];
+	for (int i = 0; i < 32; i++) {
+		int idx = find_glyph_index(tpl[i]);
+		memcpy(font_buf + (size_t)i * OSD_GLYPH_BYTES, OSD_FONT_GLYPHS[idx], OSD_GLYPH_BYTES);
+	}
+
+	write_sysfs("/proc/isp/osd/0/enable", "0x0\n");
+	write_proc_bytes("/proc/isp/osd/0/template", tpl, 32);
+	write_proc_bytes("/proc/isp/osd/0/font", font_buf, sizeof(font_buf));
+	write_sysfs("/proc/isp/osd/0/size", "0x2\n");
+	write_sysfs("/proc/isp/osd/0/gain", "0x2\n");
+	write_sysfs("/proc/isp/osd/0/position", "0x20 0x20\n");
+	write_sysfs("/proc/isp/osd/0/txt-color", "0x00ffffff\n");
+	write_sysfs("/proc/isp/osd/0/edg-color", "0x00000000\n");
+	write_sysfs("/proc/isp/osd/0/bgd-color", "0x00000000\n");
+	write_sysfs("/proc/isp/osd/0/txt-transparent", "0x000000ff\n");
+	write_sysfs("/proc/isp/osd/0/edg-transparent", "0x000000ff\n");
+	write_sysfs("/proc/isp/osd/0/bgd-transparent", "0x00000060\n");
+	write_proc_bytes("/proc/isp/osd/0/txt", upper_txt, strlen(upper_txt));
+	write_sysfs("/proc/isp/osd/0/timestamp", "0x1\n");
+	write_sysfs("/proc/isp/osd/0/enable", "0x1\n");
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	int enable_ir = 1;
 	for (int i = 1; i < argc; i++) {
 		if (strcmp(argv[i], "--no-ir") == 0) {
 			enable_ir = 0;
+		} else if (strcmp(argv[i], "--apply-osd") == 0) {
+			return apply_osd_from_conf();
 		} else if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
-			printf("Usage: fang-hwmon [--no-ir]\n");
+			printf("Usage: fang-hwmon [--no-ir | --apply-osd]\n");
 			return 0;
 		}
 	}
