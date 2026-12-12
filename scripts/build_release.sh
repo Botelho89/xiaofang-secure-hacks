@@ -57,7 +57,7 @@ EOF
 
 cp "$OVERLAY_DIR"/etc/scripts/* "$STAGE/rootfs/etc/scripts/"
 
-for bin in snx_rtsp_server_auth snx_snapshot audio_diag fang-boot-diag fang-ir-control fang-isp-apply fang-led fang-update; do
+for bin in snx_rtsp_server_auth snx_snapshot audio_diag fang-boot-diag fang-hwmon fang-ir-control fang-isp-apply fang-led fang-update; do
     if [ ! -f "$OVERLAY_DIR/usr/bin/$bin" ]; then
         echo "[-] Error: missing required binary/script '$OVERLAY_DIR/usr/bin/$bin'." >&2
         exit 1
@@ -81,12 +81,12 @@ for s in \
     "$STAGE/boot/pivot_boot.sh" \
     "$STAGE/boot/snx_autorun.sh"; do
     case "$s" in
-        *.html) continue ;;
+        *.html|*/fang-hwmon) continue ;;
     esac
     sh -n "$s"
 done
 
-for elf in snx_rtsp_server_auth snx_snapshot audio_diag; do
+for elf in snx_rtsp_server_auth snx_snapshot audio_diag fang-hwmon; do
     info="$(file "$STAGE/rootfs/usr/bin/$elf")"
     if ! printf '%s' "$info" | grep -q "ELF 32-bit LSB.*ARM" || ! printf '%s' "$info" | grep -q "stripped"; then
         echo "[-] Error: '$elf' is not a stripped 32-bit ARM LSB ELF: $info" >&2

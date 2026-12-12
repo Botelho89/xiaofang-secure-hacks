@@ -109,6 +109,12 @@ monitor_loop() {
 }
 
 status() {
+  pid="$(pidof fang-hwmon 2>/dev/null | awk '{print $1}')"
+  if [ -n "$pid" ]; then
+    echo "$pid" > "$PIDFILE"
+    echo "PID: $pid (fang-hwmon: GPIO 2 button + IR-Cut)"
+    return 0
+  fi
   pid="$(cat "$PIDFILE" 2>/dev/null)"
   if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
     echo "PID: $pid (Monitoring SETUP button on GPIO 2)"
@@ -123,12 +129,37 @@ start() {
     echo "[-] Button monitor is already running."
     return 0
   fi
-  echo "Starting SETUP button monitor (GPIO 2)..."
-  monitor_loop </dev/null >/dev/null 2>&1 &
-  echo "$!" > "$PIDFILE"
+  if [ -x /usr/bin/fang-hwmon ]; then
+    echo "Starting unified hardware supervisor (fang-hwmon: GPIO 2 + IR-Cut)..."
+    /usr/bin/fang-hwmon </dev/null >/dev/null 2>&1 &
+    echo "$!" > "$PIDFILE"
+  else
+    echo "Starting SETUP button monitor (GPIO 2)..."
+    monitor_loop </dev/null >/dev/null 2>&1 &
+    echo "$!" > "$PIDFILE"
+  fi
 }
 
 stop() {
+  pid="$(pidof fang-hwmon 2>/dev/null)"
+  if [ -n "$pid" ]; then
+    kill $pid 2>/dev/null || true
+    # Wait up to ~2 s for fang-hwmon to exit cleanly so restart() does not race
+    i=0
+    while [ "$i" -lt 20 ] && pidof fang-hwmon >/dev/null 2>&1; do
+      usleep 100000 2>/dev/null || sleep 1
+      i=$((i + 1))
+    done
+    if pidof fang-hwmon >/dev/null 2>&1; then
+      kill -9 $(pidof fang-hwmon 2>/dev/null) 2>/dev/null || true
+    fi
+    rm -f /var/run/fang-hwmon.pid "$PIDFILE"
+    ir_pid="$(cat /var/run/ir-control.pid 2>/dev/null)"
+    for p in $pid; do
+      [ "$ir_pid" = "$p" ] && rm -f /var/run/ir-control.pid
+    done
+    return 0
+  fi
   pid="$(cat "$PIDFILE" 2>/dev/null)"
   if [ -n "$pid" ]; then
     kill "$pid" 2>/dev/null

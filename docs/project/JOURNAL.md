@@ -197,3 +197,10 @@ Detailed write-ups live in the technical studies:
 * **Evidence:** `strings /bin/busybox | grep -iE 'HTTP_AUTHORIZATION|REMOTE_USER|AUTH_TYPE'` showed only `REMOTE_USER` and `AUTH_TYPE=Basic`, no `HTTP_AUTHORIZATION`.
 * **Consequence:** Implemented an opt-in 32-hex pre-shared **Snapshot API Token** (`?token=...`) in `func.cgi`, `snapshot.cgi`, and `www/cgi-bin/security` (disabled by default, stored `0600` in `/etc/fang_web.conf` via atomic `write_web_auth_config()`), enabling Home Assistant `still_image_url` and Frigate without exposing the admin/SSH password. Verified in HIL (**53/53 — 100.0%**).
 * **Refs:** `TASK-008`, `custom_os/rootfs_overlay/www/cgi-bin/func.cgi`, `custom_os/rootfs_overlay/www/cgi-bin/snapshot.cgi`, `custom_os/rootfs_overlay/www/cgi-bin/security`, `tests/hil_test_suite.py`.
+
+## 2026-12-12: Unified C hardware supervisor `fang-hwmon` (TASK-009)
+
+* **Finding:** Replacing the two shell polling daemons (`03-button-daemon` at 500 ms + `fang-ir-control` at 2 s) with a single stripped 14 KB ARMv5 C daemon (`fang-hwmon`, sole dependency `libc.so.0`, built with a private 32-bit `time_t` `typesizes.h` override) cut resident footprint from ~2.7 MB (two BusyBox shells) to **256 KB RSS** (`624 KB` VSZ) and eliminated button-polling `fork/exec` overhead completely.
+* **Evidence:** Live deployment on `192.168.10.110` (`VmSize: 624 kB`, `VmRSS: 256 kB`), `logread` confirmed startup + `IR-Control: applying day profile`, `21-ir-control restart` preserved PID via `SIGHUP`, `03-button-daemon stop/start` cleanly restarted with `0` zombies, `make test` 4/4 and `make hil_test` **53/53 (100.0%)** in `141.93 s`.
+* **Consequence:** Closed `TASK-009`. Legacy shell fallbacks remain in `03-button-daemon` and `21-ir-control` if `/usr/bin/fang-hwmon` is absent.
+* **Refs:** `TASK-009`, `src/fang_hwmon/main.c`, `src/fang_hwmon/Makefile`, `custom_os/rootfs_overlay/etc/scripts/03-button-daemon`, `custom_os/rootfs_overlay/etc/scripts/21-ir-control`, `custom_os/rootfs_overlay/usr/bin/fang-update`, `scripts/build_release.sh`.

@@ -317,7 +317,7 @@ validate_archive() {
         "$STAGE"/boot/*.sh; do
         [ -f "$s" ] || continue
         case "$s" in
-            *.html) continue ;;
+            *.html|*/fang-hwmon) continue ;;
         esac
         if ! sh -n "$s" 2>/dev/null; then
             echo "ERROR: shell syntax check failed for staged file: ${s#$STAGE/}" >&2
@@ -344,7 +344,7 @@ restart_affected_services() {
                 restart_ir=1 ;;
             rootfs/etc/scripts/04-logrotate)
                 restart_log=1 ;;
-            rootfs/etc/scripts/03-button-daemon)
+            rootfs/usr/bin/fang-hwmon|rootfs/etc/scripts/03-button-daemon)
                 restart_btn=1 ;;
         esac
     done
@@ -354,7 +354,7 @@ restart_affected_services() {
         echo "[+] Restarting RTSP server..."
         nohup /etc/scripts/20-rtsp-server restart </dev/null >/dev/null 2>&1 &
     fi
-    if [ "$restart_ir" = "1" ] && [ -x /etc/scripts/21-ir-control ]; then
+    if [ "$restart_ir" = "1" ] && [ "$restart_btn" != "1" ] && [ -x /etc/scripts/21-ir-control ]; then
         echo "[+] Restarting IR control daemon..."
         nohup /etc/scripts/21-ir-control restart </dev/null >/dev/null 2>&1 &
     fi

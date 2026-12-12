@@ -13,17 +13,16 @@ Make the project installable by other people with **factory-stock** cameras, and
 
 ## Last session (2026-12-12)
 
-* **TASK-008 (closed):** implemented opt-in 32-hex **Snapshot API Token** (`?token=...`) in [`func.cgi`](../../custom_os/rootfs_overlay/www/cgi-bin/func.cgi), [`snapshot.cgi`](../../custom_os/rootfs_overlay/www/cgi-bin/snapshot.cgi), and [`security`](../../custom_os/rootfs_overlay/www/cgi-bin/security) (BusyBox 1.22 `httpd` does not export `HTTP_AUTHORIZATION` to CGIs). Disabled by default, generated/rotated/disabled via CSRF, stored `0600` in `/etc/fang_web.conf`. Deployed without reboot; HIL **53/53 (100.0%)** in `144.32 s`.
-* **BUG-011 & ANL-006 (closed, `9ddad45`):** attended warm-reboot testing captured `hub 1-0:1.0: unable to enumerate USB device on port 1` on reboot #5; added `snx_ehci.0` `unbind`/`bind` reset in `01-network`, cleaned `/var/updates/bak/`.
+* **TASK-009 (closed):** built and deployed unified C hardware supervisor [`fang-hwmon`](../../src/fang_hwmon/main.c) (`14 KB` stripped ARMv5 ELF, sole `DT_NEEDED: libc.so.0`, private 32-bit `time_t` override, `256 KB` RSS) replacing both `03-button-daemon` and `fang-ir-control` shell polling loops. Integrated into `03-button-daemon`, `21-ir-control`, `fang-update`, and `scripts/build_release.sh`. Reviewed by `embedded-reviewer` (NO-GO -> 3 fixes -> `GO WITH CONDITIONS`), verified live (`SIGHUP`, `stop`/`start`, `zombies=0`), HIL **53/53 (100.0%)** in `141.93 s`.
+* **TASK-008 (closed, `de3aec6`):** opt-in 32-hex **Snapshot API Token** (`?token=...`) in `func.cgi`, `snapshot.cgi`, and `security`; HIL **53/53 (100.0%)**.
+* **BUG-011 & ANL-006 (closed, `9ddad45`):** attended warm-reboot testing captured `hub 1-0:1.0: unable to enumerate USB device on port 1` on reboot #5; added `snx_ehci.0` `unbind`/`bind` reset in `01-network`.
 * **BUG-015 (closed, `36754c0`):** fixed `MultiFramedRTPSink::~MultiFramedRTPSink()` use-after-free + added lightweight double-fork backoff watchdog in `20-rtsp-server`.
 * **Earlier today (2026-12-12, `17d81ef`):** implemented **TASK-012** (`fang-boot-diag`), **BUG-006** (`rcS` sensor guard), **TASK-006** (`udhcpc -x hostname:...`), and closed **TASK-005** (13 days, 10h continuous uptime).
-* **Earlier sessions:** `3e4f054` (`BUG-004`, `BUG-014`, `BUG-002`; HIL 52/52), `5fafaf9`–`26096ed` (`TASK-015` MicroSD firmware update system; HIL 51/51), `b8286fd`–`388b7a2` (`BUG-012`, `BUG-013`).
 
 ## Next steps (in order)
 
-1. **[TASK-009](BACKLOG.md#task-009):** replace `03-button-daemon` + `fang-ir-control` shell polling loops with a single lightweight C daemon.
-2. **[TASK-007](BACKLOG.md#task-007):** prebuilt MicroSD `.img` builder for Windows/macOS users.
-3. **[TASK-014](BACKLOG.md#task-014) / [TASK-001](BACKLOG.md#task-001) / [BUG-001](BACKLOG.md#bug-001):** test with external RTSP clients (VLC/go2rtc/Frigate), real SD card test of `prepare_sdcard.sh`, and factory-stock 3.0.3.56 validation.
+1. **[TASK-007](BACKLOG.md#task-007):** prebuilt MicroSD `.img` builder for Windows/macOS users.
+2. **[TASK-014](BACKLOG.md#task-014) / [TASK-001](BACKLOG.md#task-001) / [BUG-001](BACKLOG.md#bug-001):** test with external RTSP clients (VLC/go2rtc/Frigate), real SD card test of `prepare_sdcard.sh`, and factory-stock 3.0.3.56 validation.
 
 ## Blockers
 

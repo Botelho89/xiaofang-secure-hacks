@@ -684,13 +684,13 @@ def test_tier6_hardware_peripherals():
     record_test("Status LED Controller (fang-led)", "Tier 6", passed,
                 "fang-led status query confirmed pin mappings and state", dt)
 
-    # 6.5 Reset / Setup Button Daemon (`03-button-daemon` using wide ps -w)
+    # 6.5 Reset / Setup Button & IR Supervisor Daemon (`fang-hwmon` or legacy `03-button-daemon`)
     t0 = time.time()
-    code, stdout, _ = run_ssh("ps -w | grep -v grep | grep 03-button-daemon")
+    code, stdout, _ = run_ssh("ps -w | grep -v grep | grep -E 'fang-hwmon|03-button-daemon'")
     dt = (time.time() - t0) * 1000
-    passed = (code == 0) and ("03-button-daemon" in stdout)
-    record_test("Tactile Button Daemon (03-button-daemon)", "Tier 6", passed,
-                "Button monitoring background daemon active", dt)
+    passed = (code == 0) and ("fang-hwmon" in stdout or "03-button-daemon" in stdout)
+    record_test("Tactile Button & IR Supervisor (fang-hwmon)", "Tier 6", passed,
+                "Hardware supervisor daemon active", dt)
 
     # 6.6 Audio Hardware Mixer Calibration Registers
     t0 = time.time()

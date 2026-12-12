@@ -35,6 +35,17 @@ set_night()
 
 status()
 {
+  pid="$(pidof fang-hwmon 2>/dev/null | awk '{print $1}')"
+  if [ -n "$pid" ]; then
+    if [ "$IR_MODE" = "day" ]; then
+      echo "PID: $pid (fang-hwmon: Manual Day)"
+    elif [ "$IR_MODE" = "night" ]; then
+      echo "PID: $pid (fang-hwmon: Manual Night)"
+    else
+      echo "PID: $pid (fang-hwmon: Intelligent LDR Auto)"
+    fi
+    return 0
+  fi
   pid="$(pidof fang-ir-control 2>/dev/null | awk '{print $1}')"
   if [ -n "$pid" ]; then
     echo "PID: $pid (Intelligent LDR Auto)"
@@ -52,6 +63,22 @@ status()
 
 start()
 {
+  if [ -x /usr/bin/fang-hwmon ]; then
+    # Stop any legacy shell fang-ir-control loop
+    killall fang-ir-control 2>/dev/null || true
+    pid="$(pidof fang-hwmon 2>/dev/null | awk '{print $1}')"
+    if [ -n "$pid" ]; then
+      # Reload IR_MODE from /etc/camera.conf in the running C supervisor
+      kill -HUP "$pid" 2>/dev/null || true
+      echo "$pid" > "$PIDFILE"
+      return 0
+    fi
+    echo "Starting unified hardware supervisor (fang-hwmon)..."
+    /usr/bin/fang-hwmon </dev/null >/dev/null 2>&1 &
+    echo "$!" > "$PIDFILE"
+    return 0
+  fi
+
   if [ "$IR_MODE" = "day" ]; then
     set_day
   elif [ "$IR_MODE" = "night" ]; then
@@ -68,12 +95,14 @@ start()
 
 stop()
 {
+  # Only stop legacy fang-ir-control; if fang-hwmon is running, send SIGHUP on start/restart
   pid="$(cat "$PIDFILE" 2>/dev/null)"
-  if [ -n "$pid" ]; then
-    kill "$pid" 2>/dev/null
-    rm -f "$PIDFILE"
+  hw_pid="$(pidof fang-hwmon 2>/dev/null | awk '{print $1}')"
+  if [ -n "$pid" ] && [ "$pid" != "$hw_pid" ]; then
+    kill "$pid" 2>/dev/null || true
   fi
-  killall fang-ir-control 2>/dev/null
+  rm -f "$PIDFILE"
+  killall fang-ir-control 2>/dev/null || true
 }
 
 case $1 in
