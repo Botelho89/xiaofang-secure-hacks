@@ -46,6 +46,47 @@ net_log() {
   echo "$(date '+%Y-%m-%d %H:%M:%S') [NETWORK] $@" >> /tmp/wifi_switch.log 2>/dev/null || true
 }
 
+# BUG-011: After a warm reboot, the USB RTL8188EUS interface can be late or
+# missing. Wait briefly, reload 8188eu.ko once if still absent, and signal
+# unmistakably (fast blue LED blink + FAT32 boot_diag.log) if unrecoverable.
+ensure_wlan0() {
+  [ -d /sys/class/net/wlan0 ] && return 0
+
+  net_log "[!] wlan0 not yet present; waiting up to 10s for USB enumeration..."
+  local w=0
+  while [ "$w" -lt 10 ]; do
+    [ -d /sys/class/net/wlan0 ] && return 0
+    sleep 1
+    w=$((w + 1))
+  done
+
+  net_log "[!] wlan0 still missing; reloading 8188eu kernel module once..."
+  rmmod 8188eu 2>/dev/null || true
+  sleep 2
+  if [ -f /lib/modules/2.6.35.12/kernel/drivers/8188eu.ko ]; then
+    insmod /lib/modules/2.6.35.12/kernel/drivers/8188eu.ko 2>/dev/null || true
+  fi
+  if [ -e /proc/net/rtl8188eu/log_level ]; then
+    echo 1 > /proc/net/rtl8188eu/log_level 2>/dev/null || true
+  fi
+
+  w=0
+  while [ "$w" -lt 10 ]; do
+    if [ -d /sys/class/net/wlan0 ]; then
+      net_log "[+] wlan0 recovered after 8188eu reload!"
+      return 0
+    fi
+    sleep 1
+    w=$((w + 1))
+  done
+
+  net_log "[-] FATAL: wlan0 missing after 8188eu reload; power-cycle required (BUG-011)"
+  [ -x /usr/bin/fang-boot-diag ] && /usr/bin/fang-boot-diag wlan0-missing >/dev/null 2>&1 || true
+  # Fast blue blink (100ms) = Wi-Fi hardware missing, power-cycle needed
+  fang-led blink-start blue 100 >/dev/null 2>&1 || true
+  return 1
+}
+
 stop() {
   echo "[+] Stopping network services..."
   fang-led blink-stop 2>/dev/null || true
@@ -54,6 +95,12 @@ stop() {
 }
 
 start_ap() {
+  stop
+  sleep 1
+
+  ifconfig lo up 2>/dev/null
+  ensure_wlan0 || return 1
+
   local suffix="$(get_mac_suffix)"
   local ap_ssid="XiaoFang-${suffix}"
   
@@ -62,10 +109,6 @@ start_ap() {
   net_log "     SSID: $ap_ssid | IP: 192.168.4.1"
   net_log "=========================================================="
   
-  stop
-  sleep 1
-  
-  ifconfig lo up 2>/dev/null
   ifconfig wlan0 down 2>/dev/null
   sleep 1
   ifconfig wlan0 192.168.4.1 netmask 255.255.255.0 up
@@ -119,10 +162,12 @@ start_client() {
   stop
   sleep 1
   
-  # Start Orange LED blink indicating Wi-Fi association in progress
-  fang-led blink-start orange 250 2>/dev/null &
-
   ifconfig lo up 2>/dev/null
+  ensure_wlan0 || return 1
+
+  # Start Orange LED blink indicating Wi-Fi association in progress
+  fang-led blink-start orange 250 >/dev/null 2>&1 || true
+
   ifconfig wlan0 up 2>/dev/null
   
   wpa_supplicant -B -i wlan0 -c "$CONF_FILE" -P "$PIDFILE"
@@ -139,8 +184,14 @@ start_client() {
   done
 
   # Launch DHCP client in background (-b) to keep retrying if router is slow
-  net_log "[CLIENT] Requesting IP lease via DHCP (udhcpc)..."
-  udhcpc -i wlan0 -b -p /var/run/udhcpc.pid -s "$SCRIPT_DHCP" >/dev/null 2>&1
+  # Send sanitized system hostname in DHCP request (TASK-006)
+  local dhcp_host="$(hostname 2>/dev/null | tr -cd 'A-Za-z0-9-')"
+  net_log "[CLIENT] Requesting IP lease via DHCP (udhcpc, hostname=${dhcp_host:-none})..."
+  if [ -n "$dhcp_host" ]; then
+    udhcpc -i wlan0 -b -p /var/run/udhcpc.pid -x "hostname:$dhcp_host" -s "$SCRIPT_DHCP" >/dev/null 2>&1
+  else
+    udhcpc -i wlan0 -b -p /var/run/udhcpc.pid -s "$SCRIPT_DHCP" >/dev/null 2>&1
+  fi
   
   # Wait up to 15 seconds to check if IP was obtained
   local wait_ip=0

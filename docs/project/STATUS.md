@@ -2,33 +2,33 @@
 
 > **Read this first when resuming work.** It holds the current focus and the next steps. Every open item is in [BACKLOG.md](BACKLOG.md), and the history of findings is in [JOURNAL.md](JOURNAL.md). Update this page at the end of every work session (see the session protocol in [`AGENTS.md`](../../AGENTS.md)).
 
-**Last session:** 2026-11-29  
+**Last session:** 2026-12-12  
 **Target device:** Xiaomi XiaoFang 1S (Sonix SN98600 / SC2135 / RTL8188EUS)
 
 ---
 
 ## Current focus
 
-Make the project installable by other people with **factory-stock** cameras, not only on the dev unit.
+Make the project installable by other people with **factory-stock** cameras, and harden long-term stability (`BUG-015`, `BUG-011`).
 
-## Last session (2026-11-29)
+## Last session (2026-12-12)
 
-* Closed **BUG-004**, **BUG-014**, and **BUG-002** in one RTSP rebuild (reviewed by `embedded-reviewer` -> `GO WITH CONDITIONS`, deployed to `192.168.10.110` with zero reboot and MD5 `a9707c91b9a152ef2d9a05f91f3f0d30`):
-  * **BUG-004:** `src/snx_rtsp_server/build.sh` now uses a private `build/compat_inc/bits/typesizes.h` override (`-I`) instead of `sed -i` on the shared toolchain, and drops the legacy `-Wl,-rpath,/media/mmcblk0p2/data/usr/lib/rtsp_lib`.
-  * **BUG-014:** `RTSPServer.cpp` now authenticates `SETUP` in `handleRequestBytes()` before `createNewClientSession()` and immediately deletes newly created sessions that fail without binding `fOurServerMediaSession`; `ClientLimitRTSPServer.cpp` logs client release cleanly. Verified live: 12-request unauthenticated `SETUP` burst returns `12/12` `401` with `fds 7 -> 7`, and an unauthenticated 3rd client gets `401` (while authenticated 3rd gets `453`).
-  * **BUG-002:** `Stats::notify` in `V4l2DeviceSource.cpp` and `AlsaDeviceSource.cpp` rate-limited from 1 s to 60 s (cutting `/tmp/rtsp.log` writes 60×; full 3-minute HIL run produced 35 lines); HIL `_rtsp_server_state()` switched from log polling to `/proc/$P/fd` socket count.
-  * **BUG-003 investigated:** `strings libsnx_rc.so` confirmed it looks for `/etc/rc/rc.ini` (which stock 3.0.3.56 does not ship either); marked cosmetic.
-* `make test` passed (4/4 suites); `make hil_test` passed **52/52 (100.0%)** in `187.99 s`.
-* **Earlier today (2026-11-29):** fixed GitHub `GH007` private-email push block (`76be4d6`), built and deployed **TASK-015** (MicroSD firmware update system with rollback: `5fafaf9`, `ea06fe5`, `26096ed`, HIL 51/51).
-* **Earlier session (2026-11-28):** usability review (`07c05e8`, `4f1397b`), `BUG-001` found, `TASK-002` done, remote-reboot incident (`6498ba9` / `BUG-011`), `BUG-012` & `BUG-013` fixed and deployed (`b8286fd`, `388b7a2`).
+* Implemented and deployed (zero reboot, reviewed by `embedded-reviewer`: initial `NO-GO` caught 4 real issues -> all fixed -> `GO WITH CONDITIONS`, rollback backups preserved in `/var/updates/bak/`):
+  * **TASK-012 (closed):** [`fang-boot-diag`](../../custom_os/rootfs_overlay/usr/bin/fang-boot-diag) persists bounded (16 KB cap) USB/Wi-Fi `dmesg`, `ifconfig -a`, `lsmod`, and masked `ps -w` (`-A admin:******`) to `/proc/1/root/media/mmcblk0p1/boot_diag.log` at `rcS` boot + 60 s and on Wi-Fi failure; added to `scripts/build_release.sh`.
+  * **BUG-011 (fix deployed, pending attended reboot test):** added `ensure_wlan0()` in [`01-network`](../../custom_os/rootfs_overlay/etc/scripts/01-network) (waits up to 10 s, reloads `8188eu.ko` once and waits 10 s, else logs `boot_diag.log` + fast blue LED blink at 100 ms).
+  * **BUG-006 (closed):** [`rcS`](../../custom_os/rootfs_overlay/etc/init.d/rcS) skips `insmod snx_isp.ko sensor=sc2135` when `/proc/isp/sensor/name` is already populated by stock `videomdprob.sh`.
+  * **TASK-006 (closed):** `udhcpc -x hostname:...` added in `01-network` and `rcS` fallback.
+  * Fixed [`04-logrotate`](../../custom_os/rootfs_overlay/etc/scripts/04-logrotate) to check `/proc/1/root/media/mmcblk0p1/custom_boot.log` (chroot mount namespace).
+* **TASK-005 (closed — 13-day soak) & BUG-015 (opened):** `192.168.10.110` ran **13 days, 9h54m** continuously (`16,360 KB` free, load `0.00`, clean `logread`), but `snx_rtsp_server_auth` hit a `SIGSEGV` on 2026-12-06 inside `StreamReplicator::deactivateStreamReplica()` during rapid reconnects from `192.168.10.100` (symbolized via `addr2line`, filed as `BUG-015`). Restarted RTSP (`PID 14896`), verified `fang-boot-diag manual`, ran `make test` (4/4) and `make hil_test` (**51/52**, only Tier 4 night-AE framecount at 05:48 `LDR=0`: 19 vs 20 frames).
+* **Earlier sessions:** `3e4f054` (closed `BUG-004`, `BUG-014`, `BUG-002`; HIL 52/52), `5fafaf9`–`26096ed` (`TASK-015` MicroSD firmware update system; HIL 51/51), `b8286fd`–`388b7a2` (`BUG-012`, `BUG-013`).
 
 ## Next steps (in order)
 
-1. **[BUG-011](BACKLOG.md#bug-011) + [TASK-012](BACKLOG.md#task-012) + [BUG-006](BACKLOG.md#bug-006):** boot diagnostics on FAT32, Wi-Fi recovery in `01-network`, and sensor auto-detect guard in `rcS`. Critical boot-chain changes: `embedded-reviewer` first, and reboot test **only when the user confirms they are next to the camera**.
-2. **[TASK-014](BACKLOG.md#task-014):** play the stream with VLC, go2rtc, Home Assistant and Frigate. Confirm that each one authenticates SETUP/PLAY, that GET_PARAMETER keep-alives and TEARDOWN get 200, and that a 3rd client gets 453 without breaking the other two.
-3. **[TASK-001](BACKLOG.md#task-001):** run `prepare_sdcard.sh` (both modes) on a real card.
-4. **[BUG-001](BACKLOG.md#bug-001) / [ANL-001](BACKLOG.md#anl-001):** get access to a factory-stock camera.
-5. Lower priority: [TASK-013](BACKLOG.md#task-013) (snapshot thread split), [TASK-006](BACKLOG.md#task-006) (DHCP hostname).
+1. **[BUG-015](BACKLOG.md#bug-015):** investigate `StreamReplicator::deactivateStreamReplica()` SIGSEGV on rapid reconnects and add lightweight auto-restart supervision for `snx_rtsp_server_auth`.
+2. **[BUG-011](BACKLOG.md#bug-011):** when physically next to the camera, run an attended reboot/power-cycle check to exercise `rcS`, `fang-boot-diag boot` + `post60`, `udhcpc -x hostname:...`, and `ensure_wlan0()`, then clean up `/var/updates/bak/`.
+3. **[TASK-014](BACKLOG.md#task-014):** test in-session RTSP auth with VLC, go2rtc, Home Assistant and Frigate.
+4. **[TASK-001](BACKLOG.md#task-001):** run `prepare_sdcard.sh` (both modes) on a real card.
+5. **[BUG-001](BACKLOG.md#bug-001) / [ANL-001](BACKLOG.md#anl-001):** validate on a factory-stock 3.0.3.56 camera.
 
 ## Blockers
 

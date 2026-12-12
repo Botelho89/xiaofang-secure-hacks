@@ -101,7 +101,12 @@ if [ -x /usr/bin/gpio_ms1 ]; then
 fi
 
 # Load ISP (Image Signal Processor) and Video Codec (H.264 Encoder)
-insmod $MODULES_DIR/snx_isp.ko sensor=sc2135 2>/dev/null
+# Stock videomdprob.sh already auto-detects the sensor into /proc/isp/sensor/name (BUG-006).
+if [ ! -f /proc/isp/sensor/name ]; then
+    insmod $MODULES_DIR/snx_isp.ko sensor=sc2135 2>/dev/null
+else
+    echo "[+] ISP sensor already detected: $(cat /proc/isp/sensor/name 2>/dev/null)"
+fi
 insmod $MODULES_DIR/snx_vb2.ko 2>/dev/null
 insmod $MODULES_DIR/snx_vc.ko snx_vb2=1 snx_percent=0 2>/dev/null
 
@@ -136,7 +141,12 @@ if [ -x /etc/scripts/01-network ]; then
 elif [ -f /etc/wpa_supplicant.conf ]; then
     ifconfig lo up 2>/dev/null
     wpa_supplicant -B -i wlan0 -c /etc/wpa_supplicant.conf
-    udhcpc -i wlan0 -b -p /var/run/udhcpc.pid -s /usr/share/udhcpc/default.script
+    DHCP_HOST="$(hostname 2>/dev/null | tr -cd 'A-Za-z0-9-')"
+    if [ -n "$DHCP_HOST" ]; then
+        udhcpc -i wlan0 -b -p /var/run/udhcpc.pid -x "hostname:$DHCP_HOST" -s /usr/share/udhcpc/default.script
+    else
+        udhcpc -i wlan0 -b -p /var/run/udhcpc.pid -s /usr/share/udhcpc/default.script
+    fi
 fi
 
 # 5.1 Start Physical SETUP Button Daemon (Hardware AP/Client Toggle on GPIO 2)
@@ -192,6 +202,12 @@ if [ -x /etc/scripts/21-ir-control ]; then
 elif [ -x /usr/bin/fang-ir-control ]; then
     echo "[+] Starting automatic night-vision controller (IR-Cut)..."
     /usr/bin/fang-ir-control >/dev/null 2>&1 &
+fi
+
+# 11. Persist bounded boot diagnostics to FAT32 (TASK-012) now and at +60s
+if [ -x /usr/bin/fang-boot-diag ]; then
+    /usr/bin/fang-boot-diag boot >/dev/null 2>&1
+    (sleep 60; /usr/bin/fang-boot-diag post60) </dev/null >/dev/null 2>&1 &
 fi
 
 echo "=========================================================="

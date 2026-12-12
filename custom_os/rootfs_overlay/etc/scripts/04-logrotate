@@ -46,10 +46,10 @@ rotate_all_once() {
     [ -f "$f" ] && rotate_file "$f" "$MAX_SIZE_BYTES"
   done
 
-  # 3. Protect FAT32 boot log if mounted
-  if [ -f "/media/mmcblk0p1/custom_boot.log" ]; then
-    rotate_file "/media/mmcblk0p1/custom_boot.log" "$MAX_SIZE_BYTES"
-  fi
+  # 3. Protect FAT32 boot log if mounted (PID 1 namespace inside chroot)
+  for f in /proc/1/root/media/mmcblk0p1/custom_boot.log /media/mmcblk0p1/custom_boot.log; do
+    [ -f "$f" ] && rotate_file "$f" "$MAX_SIZE_BYTES"
+  done
 
   # 4. Prune expired web session tokens older than 24 hours (1440 mins)
   if [ -d "/tmp/run/fang_sessions" ]; then

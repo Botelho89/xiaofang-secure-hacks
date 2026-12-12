@@ -57,7 +57,7 @@ EOF
 
 cp "$OVERLAY_DIR"/etc/scripts/* "$STAGE/rootfs/etc/scripts/"
 
-for bin in snx_rtsp_server_auth snx_snapshot audio_diag fang-ir-control fang-isp-apply fang-led fang-update; do
+for bin in snx_rtsp_server_auth snx_snapshot audio_diag fang-boot-diag fang-ir-control fang-isp-apply fang-led fang-update; do
     if [ ! -f "$OVERLAY_DIR/usr/bin/$bin" ]; then
         echo "[-] Error: missing required binary/script '$OVERLAY_DIR/usr/bin/$bin'." >&2
         exit 1

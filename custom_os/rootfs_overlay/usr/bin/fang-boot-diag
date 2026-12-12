@@ -1,0 +1,52 @@
+#!/bin/sh
+# ==============================================================================
+# fang-boot-diag - Persist bounded boot & Wi-Fi/USB diagnostics to FAT32 (p1)
+# ==============================================================================
+# Logs in /tmp live in RAM and are lost if a boot leaves Wi-Fi unreachable
+# (BUG-011 / TASK-012). This helper appends a compact snapshot to boot_diag.log
+# on the FAT32 partition so the card can be inspected on a PC after a power-cut.
+# ==============================================================================
+
+TAG="${1:-boot}"
+MAX_BYTES=16384
+
+# Inside the chroot, p1 is mounted in PID 1's mount namespace.
+P1_DIR=""
+if [ -d /proc/1/root/media/mmcblk0p1 ] && [ -w /proc/1/root/media/mmcblk0p1 ]; then
+    P1_DIR="/proc/1/root/media/mmcblk0p1"
+elif [ -d /media/mmcblk0p1 ] && [ -w /media/mmcblk0p1 ]; then
+    P1_DIR="/media/mmcblk0p1"
+fi
+
+[ -n "$P1_DIR" ] || exit 0
+
+LOG_FILE="$P1_DIR/boot_diag.log"
+
+# Cap file size to avoid filling FAT32 (keep 1 rotated backup)
+if [ -f "$LOG_FILE" ]; then
+    sz="$(wc -c < "$LOG_FILE" 2>/dev/null | tr -d ' ')"
+    if [ -n "$sz" ] && [ "$sz" -ge "$MAX_BYTES" ] 2>/dev/null; then
+        cp -f "$LOG_FILE" "${LOG_FILE}.1" 2>/dev/null || true
+        : > "$LOG_FILE" 2>/dev/null || true
+    fi
+fi
+
+{
+    echo "=========================================================="
+    echo " [fang-boot-diag] tag=${TAG} date=$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)"
+    echo " uptime: $(uptime 2>/dev/null)"
+    echo "=========================================================="
+    echo "--- dmesg (usb/wifi/mmc/wdt/oom) ---"
+    dmesg 2>/dev/null | grep -iE 'usb|8188|rtl|wlan|wifi|ehci|ohci|mmc|snx_wdt|reboot|oom' | tail -n 40
+    echo "--- ifconfig -a ---"
+    ifconfig -a 2>/dev/null
+    echo "--- lsmod ---"
+    lsmod 2>/dev/null
+    echo "--- wifi_mode & services ---"
+    echo "wifi_mode=$(cat /var/run/wifi_mode 2>/dev/null || echo none)"
+    ps -w 2>/dev/null | sed 's/\(-A [^: ]*:\)[^ ]*/\1******/' | grep -E 'wpa_supplicant|udhcpc|hostapd|snx_rtsp|dropbear|httpd' | grep -v grep
+    echo ""
+} >> "$LOG_FILE" 2>/dev/null || true
+
+sync 2>/dev/null || true
+exit 0
