@@ -38,7 +38,12 @@ apply_general()
   [ -n "$ISP_FLIP" ] && [ -w /proc/isp/mirror-flip/mode ] && echo "$ISP_FLIP" > /proc/isp/mirror-flip/mode 2>/dev/null
   [ -n "$ISP_HZ" ] && [ -w /proc/isp/ae/light-freqency-hz ] && echo "$ISP_HZ" > /proc/isp/ae/light-freqency-hz 2>/dev/null
   if [ -x /usr/bin/fang-hwmon ]; then
-    /usr/bin/fang-hwmon --apply-osd 2>/dev/null || true
+    hw_pid="$(pidof fang-hwmon 2>/dev/null | awk '{print $1}')"
+    if [ -n "$hw_pid" ]; then
+      kill -HUP "$hw_pid" 2>/dev/null || /usr/bin/fang-hwmon --apply-osd 2>/dev/null || true
+    else
+      /usr/bin/fang-hwmon --apply-osd 2>/dev/null || true
+    fi
   elif [ -n "$ISP_OSD" ] && [ -w /proc/isp/osd/0/enable ]; then
     if [ "$ISP_OSD" = "0x1" ] || [ "$ISP_OSD" = "1" ]; then
       [ -n "$ISP_OSD_TXT" ] && echo "$ISP_OSD_TXT" > /proc/isp/osd/0/txt 2>/dev/null

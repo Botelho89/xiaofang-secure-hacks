@@ -27,6 +27,12 @@ ISP_FLIP="${ISP_FLIP:-0x0}"
 ISP_HZ="${ISP_HZ:-0x3c}"
 ISP_OSD="${ISP_OSD:-0x0}"
 ISP_OSD_TXT="${ISP_OSD_TXT:-XiaoFang}"
+ISP_OSD_FONT="${ISP_OSD_FONT:-sans}"
+ISP_OSD_POS="${ISP_OSD_POS:-top-left}"
+ISP_OSD_SCALE="${ISP_OSD_SCALE:-2}"
+ISP_OSD_ALPHA="${ISP_OSD_ALPHA:-85}"
+ISP_OSD_BG="${ISP_OSD_BG:-transparent}"
+ISP_OSD_TZ="${ISP_OSD_TZ:-1}"
 DAY_BRIGHTNESS="${DAY_BRIGHTNESS:-64}"
 DAY_CONTRAST="${DAY_CONTRAST:-32}"
 DAY_SHARPNESS="${DAY_SHARPNESS:-3}"
@@ -100,9 +106,26 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         esac
         if [ "$F_hz" = "0x32" ]; then ISP_HZ="0x32"; else ISP_HZ="0x3c"; fi
         if [ -n "$F_osd" ]; then ISP_OSD="0x1"; else ISP_OSD="0x0"; fi
+        if [ -n "$F_osd_tz" ]; then ISP_OSD_TZ="1"; else ISP_OSD_TZ="0"; fi
 
         clean_osd="$(printf '%s' "$F_osd_txt" | sed 's/[^a-zA-Z0-9 _.-]//g')"
-        [ -n "$clean_osd" ] && ISP_OSD_TXT="$clean_osd"
+        ISP_OSD_TXT="$clean_osd"
+
+        case "$F_osd_font" in
+          sans|bold|mono) ISP_OSD_FONT="$F_osd_font" ;;
+        esac
+        case "$F_osd_pos" in
+          top-left|top-right|bottom-left|bottom-right) ISP_OSD_POS="$F_osd_pos" ;;
+        esac
+        case "$F_osd_scale" in
+          1|2|3) ISP_OSD_SCALE="$F_osd_scale" ;;
+        esac
+        case "$F_osd_alpha" in
+          45|65|85|100) ISP_OSD_ALPHA="$F_osd_alpha" ;;
+        esac
+        case "$F_osd_bg" in
+          transparent|box) ISP_OSD_BG="$F_osd_bg" ;;
+        esac
 
         # Day profile
         val="$(printf '%s' "$F_day_brightness" | sed 's/[^0-9]//g')"
@@ -462,14 +485,63 @@ cat << EOF
     </div>
 
     <div class="form-group" style="background:rgba(15,23,42,0.5);padding:0.85rem;border-radius:8px;border:1px solid var(--border);margin-bottom:1rem;">
-      <label style="display:flex;align-items:center;gap:0.55rem;cursor:pointer;margin-bottom:0.5rem;">
-        <input type="checkbox" name="osd" value="1" $( [ "$ISP_OSD" = "0x1" ] && echo "checked" )>
-        <span>Display Video Timestamp (OSD Overlay)</span>
-      </label>
-      <div class="form-row" style="margin-bottom:0;">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.75rem;margin-bottom:0.75rem;">
+        <label style="display:flex;align-items:center;gap:0.55rem;cursor:pointer;margin:0;">
+          <input type="checkbox" name="osd" value="1" $( [ "$ISP_OSD" = "0x1" ] && echo "checked" )>
+          <span>Display Video Timestamp (OSD Overlay)</span>
+        </label>
+        <label style="display:flex;align-items:center;gap:0.45rem;cursor:pointer;margin:0;font-size:0.85rem;color:var(--text-muted);">
+          <input type="checkbox" name="osd_tz" value="1" $( [ "${ISP_OSD_TZ:-1}" = "1" ] && echo "checked" )>
+          <span>Show Timezone (e.g. BRT)</span>
+        </label>
+      </div>
+      <div class="form-row" style="margin-bottom:0.65rem;">
         <div>
           <label for="osd_txt" style="margin-bottom:0.25rem;">Custom OSD Text</label>
-          <input type="text" id="osd_txt" name="osd_txt" value="$(html_escape "${ISP_OSD_TXT:-XiaoFang}")">
+          <input type="text" id="osd_txt" name="osd_txt" maxlength="24" value="$(html_escape "${ISP_OSD_TXT}")" placeholder="Optional label (e.g. Sala)">
+        </div>
+        <div>
+          <label for="osd_pos" style="margin-bottom:0.25rem;">Position</label>
+          <select id="osd_pos" name="osd_pos">
+            <option value="top-left" $( [ "${ISP_OSD_POS:-top-left}" = "top-left" ] && echo "selected" )>Top-Left</option>
+            <option value="top-right" $( [ "$ISP_OSD_POS" = "top-right" ] && echo "selected" )>Top-Right</option>
+            <option value="bottom-left" $( [ "$ISP_OSD_POS" = "bottom-left" ] && echo "selected" )>Bottom-Left</option>
+            <option value="bottom-right" $( [ "$ISP_OSD_POS" = "bottom-right" ] && echo "selected" )>Bottom-Right</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-row" style="margin-bottom:0;">
+        <div>
+          <label for="osd_font" style="margin-bottom:0.25rem;">Font</label>
+          <select id="osd_font" name="osd_font">
+            <option value="sans" $( [ "${ISP_OSD_FONT:-sans}" = "sans" ] && echo "selected" )>Clean Sans (Ubuntu)</option>
+            <option value="bold" $( [ "$ISP_OSD_FONT" = "bold" ] && echo "selected" )>Bold CCTV (DejaVu)</option>
+            <option value="mono" $( [ "$ISP_OSD_FONT" = "mono" ] && echo "selected" )>Classic Mono (DejaVu)</option>
+          </select>
+        </div>
+        <div>
+          <label for="osd_scale" style="margin-bottom:0.25rem;">Size</label>
+          <select id="osd_scale" name="osd_scale">
+            <option value="1" $( [ "$ISP_OSD_SCALE" = "1" ] && echo "selected" )>Small (1x)</option>
+            <option value="2" $( [ "${ISP_OSD_SCALE:-2}" = "2" ] && echo "selected" )>Medium (2x)</option>
+            <option value="3" $( [ "$ISP_OSD_SCALE" = "3" ] && echo "selected" )>Large (3x)</option>
+          </select>
+        </div>
+        <div>
+          <label for="osd_alpha" style="margin-bottom:0.25rem;">Opacity</label>
+          <select id="osd_alpha" name="osd_alpha">
+            <option value="100" $( [ "$ISP_OSD_ALPHA" = "100" ] && echo "selected" )>100% (Solid)</option>
+            <option value="85" $( [ "${ISP_OSD_ALPHA:-85}" = "85" ] && echo "selected" )>85% (Recommended)</option>
+            <option value="65" $( [ "$ISP_OSD_ALPHA" = "65" ] && echo "selected" )>65% (Subtle)</option>
+            <option value="45" $( [ "$ISP_OSD_ALPHA" = "45" ] && echo "selected" )>45% (Watermark)</option>
+          </select>
+        </div>
+        <div>
+          <label for="osd_bg" style="margin-bottom:0.25rem;">Background</label>
+          <select id="osd_bg" name="osd_bg">
+            <option value="transparent" $( [ "${ISP_OSD_BG:-transparent}" = "transparent" ] && echo "selected" )>Transparent</option>
+            <option value="box" $( [ "$ISP_OSD_BG" = "box" ] && echo "selected" )>Soft Dark Box</option>
+          </select>
         </div>
       </div>
     </div>

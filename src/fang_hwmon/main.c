@@ -334,10 +334,19 @@ static int write_proc_bytes(const char *path, const void *buf, size_t len)
 	return (n == (ssize_t)len) ? 0 : -1;
 }
 
-/* Propagate /etc/TZ offset into Linux kernel sys_tz so snx_isp OSD timestamp
- * reflects local time instead of UTC. */
-static void sync_kernel_timezone(void)
+static int read_proc_hex_int(const char *path, int fallback)
 {
+	FILE *f = fopen(path, "r");
+	if (!f) return fallback;
+	int val = fallback;
+	if (fscanf(f, "%i", &val) != 1) val = fallback;
+	fclose(f);
+	return val;
+}
+
+static void load_system_tz(char *tz_label, size_t tz_label_sz)
+{
+	if (tz_label && tz_label_sz > 0) tz_label[0] = '\0';
 	FILE *f = fopen("/etc/TZ", "r");
 	if (f) {
 		char tzbuf[64];
@@ -345,15 +354,24 @@ static void sync_kernel_timezone(void)
 			tzbuf[strcspn(tzbuf, "\r\n")] = '\0';
 			if (tzbuf[0] != '\0') {
 				setenv("TZ", tzbuf, 1);
+				if (tz_label && tz_label_sz > 0) {
+					/* Extract leading alphabetic TZ abbreviation (e.g. "BRT" from "BRT3") */
+					size_t j = 0;
+					for (size_t i = 0; tzbuf[i] != '\0' && j < tz_label_sz - 1; i++) {
+						char c = tzbuf[i];
+						if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) {
+							tz_label[j++] = c;
+						} else if (j > 0) {
+							break;
+						}
+					}
+					tz_label[j] = '\0';
+				}
 			}
 		}
 		fclose(f);
 	}
 	tzset();
-	struct timezone tz;
-	tz.tz_minuteswest = (int)(timezone / 60);
-	tz.tz_dsttime = 0;
-	settimeofday(NULL, &tz);
 }
 
 static int find_glyph_index(char c)
@@ -363,51 +381,114 @@ static int find_glyph_index(char c)
 	return p ? (int)(p - OSD_FONT_CHARSET) : 0;
 }
 
-/* Configure Sonix SN98600 ISP OSD channel 0 from /etc/camera.conf (BUG-016). */
-static int apply_osd_from_conf(void)
+static int find_font_style(const char *name)
 {
+	for (int i = 0; i < OSD_FONT_STYLES; i++) {
+		if (strcmp(OSD_FONT_NAMES[i], name) == 0) return i;
+	}
+	return 0; /* default: sans */
+}
+
+struct osd_runtime {
+	int enabled;
+	int show_tz;
+	char prefix[40];
+	char tz_abbr[16];
+	time_t last_sec;
+};
+
+static void format_osd_line(const struct osd_runtime *rt, time_t now, char *out, size_t out_sz)
+{
+	struct tm tm_buf;
+	char dt[32] = "1970-01-01 00:00:00";
+	if (localtime_r(&now, &tm_buf)) {
+		strftime(dt, sizeof(dt), "%Y-%m-%d %H:%M:%S", &tm_buf);
+	}
+	const char *tz = (rt->show_tz && rt->tz_abbr[0] != '\0') ? rt->tz_abbr : "";
+	if (rt->prefix[0] != '\0' && tz[0] != '\0') {
+		snprintf(out, out_sz, "%s  %s %s", rt->prefix, dt, tz);
+	} else if (rt->prefix[0] != '\0') {
+		snprintf(out, out_sz, "%s  %s", rt->prefix, dt);
+	} else if (tz[0] != '\0') {
+		snprintf(out, out_sz, "%s %s", dt, tz);
+	} else {
+		snprintf(out, out_sz, "%s", dt);
+	}
+}
+
+/* Configure Sonix SN98600 ISP OSD channel 0 from /etc/camera.conf (BUG-016). */
+static int apply_osd_from_conf(struct osd_runtime *rt_out)
+{
+	struct osd_runtime local_rt;
+	struct osd_runtime *rt = rt_out ? rt_out : &local_rt;
+	memset(rt, 0, sizeof(*rt));
+
 	if (access("/proc/isp/osd/0/enable", W_OK) != 0) {
 		return 0;
 	}
 
 	char osd_en[16] = "0x0";
 	char osd_txt[64] = "";
+	char osd_font[16] = "sans";
+	char osd_pos[24] = "top-left";
+	char osd_scale_s[8] = "2";
+	char osd_alpha_s[8] = "85";
+	char osd_bg[16] = "transparent";
+	char osd_tz_s[8] = "1";
+
 	read_conf_value("ISP_OSD", osd_en, sizeof(osd_en));
 	read_conf_value("ISP_OSD_TXT", osd_txt, sizeof(osd_txt));
+	read_conf_value("ISP_OSD_FONT", osd_font, sizeof(osd_font));
+	read_conf_value("ISP_OSD_POS", osd_pos, sizeof(osd_pos));
+	read_conf_value("ISP_OSD_SCALE", osd_scale_s, sizeof(osd_scale_s));
+	read_conf_value("ISP_OSD_ALPHA", osd_alpha_s, sizeof(osd_alpha_s));
+	read_conf_value("ISP_OSD_BG", osd_bg, sizeof(osd_bg));
+	read_conf_value("ISP_OSD_TZ", osd_tz_s, sizeof(osd_tz_s));
 
 	if (strcmp(osd_en, "0x1") != 0 && strcmp(osd_en, "1") != 0) {
 		write_sysfs("/proc/isp/osd/0/enable", "0x0\n");
+		rt->enabled = 0;
 		return 0;
 	}
 
-	sync_kernel_timezone();
+	load_system_tz(rt->tz_abbr, sizeof(rt->tz_abbr));
+	rt->show_tz = (strcmp(osd_tz_s, "0") != 0) ? 1 : 0;
 
-	/* Uppercase custom text and filter to supported font charset */
-	char upper_txt[48];
-	size_t ulen = 0;
-	for (size_t i = 0; osd_txt[i] != '\0' && ulen < sizeof(upper_txt) - 2; i++) {
-		char c = osd_txt[i];
-		if (c >= 'a' && c <= 'z') c = (char)(c - ('a' - 'A'));
-		if (strchr(OSD_FONT_CHARSET, c) != NULL) {
-			upper_txt[ulen++] = c;
+	/* Filter custom text to supported mixed-case charset */
+	size_t plen = 0;
+	for (size_t i = 0; osd_txt[i] != '\0' && plen < sizeof(rt->prefix) - 1; i++) {
+		if (strchr(OSD_FONT_CHARSET, osd_txt[i]) != NULL) {
+			rt->prefix[plen++] = osd_txt[i];
 		}
 	}
-	/* Trim trailing spaces and append single separator space before timestamp */
-	while (ulen > 0 && upper_txt[ulen - 1] == ' ') ulen--;
-	if (ulen > 0) upper_txt[ulen++] = ' ';
-	upper_txt[ulen] = '\0';
+	while (plen > 0 && rt->prefix[plen - 1] == ' ') plen--;
+	rt->prefix[plen] = '\0';
 
-	/* Build dynamic 32-char template (hardware requires exact 2048B = 32 x 64B font):
-	 * first 14 chars cover the kernel timestamp; remaining 18 slots hold unique custom chars. */
+	int style = find_font_style(osd_font);
+	int scale = atoi(osd_scale_s);
+	if (scale < 1) scale = 1;
+	if (scale > 3) scale = 3;
+
+	int alpha_pct = atoi(osd_alpha_s);
+	if (alpha_pct < 20) alpha_pct = 20;
+	if (alpha_pct > 100) alpha_pct = 100;
+	unsigned int txt_alpha = (unsigned int)((alpha_pct * 255 + 50) / 100);
+	unsigned int bg_alpha = (strcmp(osd_bg, "box") == 0) ? 0x55 : 0x00;
+
+	/* Format initial line and build dynamic 32-char template (hardware requires 2048B = 32 x 64B) */
+	time_t now = time(NULL);
+	char line[96];
+	format_osd_line(rt, now, line, sizeof(line));
+
 	char tpl[33];
-	const char *base = "0123456789/: -";
+	const char *base = "0123456789:- ";
 	size_t tlen = strlen(base);
 	memcpy(tpl, base, tlen);
 	tpl[tlen] = '\0';
 
-	for (size_t i = 0; i < ulen && tlen < 32; i++) {
-		if (strchr(tpl, upper_txt[i]) == NULL) {
-			tpl[tlen++] = upper_txt[i];
+	for (size_t i = 0; line[i] != '\0' && tlen < 32; i++) {
+		if (strchr(tpl, line[i]) == NULL) {
+			tpl[tlen++] = line[i];
 			tpl[tlen] = '\0';
 		}
 	}
@@ -419,25 +500,72 @@ static int apply_osd_from_conf(void)
 	uint8_t font_buf[32 * OSD_GLYPH_BYTES];
 	for (int i = 0; i < 32; i++) {
 		int idx = find_glyph_index(tpl[i]);
-		memcpy(font_buf + (size_t)i * OSD_GLYPH_BYTES, OSD_FONT_GLYPHS[idx], OSD_GLYPH_BYTES);
+		memcpy(font_buf + (size_t)i * OSD_GLYPH_BYTES, OSD_FONT_GLYPHS[style][idx], OSD_GLYPH_BYTES);
 	}
+
+	/* Compute pixel coordinates for selected corner */
+	int frame_w = read_proc_hex_int("/proc/isp/osd/0/width", 1920);
+	int frame_h = read_proc_hex_int("/proc/isp/osd/0/height", 1080);
+	if (frame_w < 320) frame_w = 1920;
+	if (frame_h < 240) frame_h = 1080;
+
+	int char_w = 16 * scale;
+	int char_h = 16 * scale;
+	int text_w = (int)strlen(line) * char_w;
+	int margin = 24;
+	int pos_x = margin;
+	int pos_y = margin;
+
+	if (strcmp(osd_pos, "top-right") == 0) {
+		pos_x = frame_w - text_w - margin;
+		pos_y = margin;
+	} else if (strcmp(osd_pos, "bottom-left") == 0) {
+		pos_x = margin;
+		pos_y = frame_h - char_h - margin;
+	} else if (strcmp(osd_pos, "bottom-right") == 0) {
+		pos_x = frame_w - text_w - margin;
+		pos_y = frame_h - char_h - margin;
+	}
+	if (pos_x < 0) pos_x = 0;
+	if (pos_y < 0) pos_y = 0;
+
+	char gain_s[16], pos_s[32], ta_s[16], ba_s[16];
+	snprintf(gain_s, sizeof(gain_s), "0x%x\n", scale);
+	snprintf(pos_s, sizeof(pos_s), "0x%x 0x%x\n", pos_x, pos_y);
+	snprintf(ta_s, sizeof(ta_s), "0x%08x\n", txt_alpha);
+	snprintf(ba_s, sizeof(ba_s), "0x%08x\n", bg_alpha);
 
 	write_sysfs("/proc/isp/osd/0/enable", "0x0\n");
 	write_proc_bytes("/proc/isp/osd/0/template", tpl, 32);
 	write_proc_bytes("/proc/isp/osd/0/font", font_buf, sizeof(font_buf));
 	write_sysfs("/proc/isp/osd/0/size", "0x2\n");
-	write_sysfs("/proc/isp/osd/0/gain", "0x2\n");
-	write_sysfs("/proc/isp/osd/0/position", "0x20 0x20\n");
+	write_sysfs("/proc/isp/osd/0/gain", gain_s);
+	write_sysfs("/proc/isp/osd/0/position", pos_s);
 	write_sysfs("/proc/isp/osd/0/txt-color", "0x00ffffff\n");
 	write_sysfs("/proc/isp/osd/0/edg-color", "0x00000000\n");
 	write_sysfs("/proc/isp/osd/0/bgd-color", "0x00000000\n");
-	write_sysfs("/proc/isp/osd/0/txt-transparent", "0x000000ff\n");
-	write_sysfs("/proc/isp/osd/0/edg-transparent", "0x000000ff\n");
-	write_sysfs("/proc/isp/osd/0/bgd-transparent", "0x00000060\n");
-	write_proc_bytes("/proc/isp/osd/0/txt", upper_txt, strlen(upper_txt));
-	write_sysfs("/proc/isp/osd/0/timestamp", "0x1\n");
+	write_sysfs("/proc/isp/osd/0/txt-transparent", ta_s);
+	write_sysfs("/proc/isp/osd/0/edg-transparent", "0x00000000\n");
+	write_sysfs("/proc/isp/osd/0/bgd-transparent", ba_s);
+	write_sysfs("/proc/isp/osd/0/timestamp", "0x0\n");
+	write_proc_bytes("/proc/isp/osd/0/txt", line, strlen(line));
 	write_sysfs("/proc/isp/osd/0/enable", "0x1\n");
+
+	rt->enabled = 1;
+	rt->last_sec = now;
 	return 0;
+}
+
+static void update_osd_clock(struct osd_runtime *rt)
+{
+	if (!rt->enabled) return;
+	time_t now = time(NULL);
+	if (now == rt->last_sec) return;
+	rt->last_sec = now;
+
+	char line[96];
+	format_osd_line(rt, now, line, sizeof(line));
+	write_proc_bytes("/proc/isp/osd/0/txt", line, strlen(line));
 }
 
 int main(int argc, char **argv)
@@ -447,7 +575,7 @@ int main(int argc, char **argv)
 		if (strcmp(argv[i], "--no-ir") == 0) {
 			enable_ir = 0;
 		} else if (strcmp(argv[i], "--apply-osd") == 0) {
-			return apply_osd_from_conf();
+			return apply_osd_from_conf(NULL);
 		} else if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
 			printf("Usage: fang-hwmon [--no-ir | --apply-osd]\n");
 			return 0;
@@ -477,9 +605,21 @@ int main(int argc, char **argv)
 	enum ir_state ir_cur = IR_STATE_UNKNOWN;
 	int ir_target_ldr = -1;
 	int ir_debounce = 0;
+	struct osd_runtime osd_rt;
+	apply_osd_from_conf(&osd_rt);
 
 	/* Run initial IR check on tick 2 (1s after startup, matching legacy sleep 1) */
 	while (g_running) {
+		int do_reload = 0;
+		if (g_reload) {
+			g_reload = 0;
+			do_reload = 1;
+			apply_osd_from_conf(&osd_rt);
+		}
+
+		/* 0. Local-time OSD clock update (1x/sec, zero fork/exec) */
+		update_osd_clock(&osd_rt);
+
 		/* 1. SETUP button check (every 500ms) */
 		if (is_button_pressed()) {
 			btn_hold++;
@@ -496,8 +636,7 @@ int main(int argc, char **argv)
 		}
 
 		/* 2. IR-Cut / LDR check (every 2.0s or immediately on SIGHUP) */
-		if (enable_ir && (g_reload || (tick >= 2 && (tick % IR_POLL_TICKS) == 2))) {
-			g_reload = 0;
+		if (enable_ir && (do_reload || (tick >= 2 && (tick % IR_POLL_TICKS) == 2))) {
 			char ir_mode[32];
 			read_ir_mode(ir_mode, sizeof(ir_mode));
 

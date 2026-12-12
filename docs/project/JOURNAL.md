@@ -211,3 +211,10 @@ Detailed write-ups live in the technical studies:
 * **Evidence:** Live 1080p snapshots showing crisp `SALA` + `2026/12/12 10:28:30` rendered by ISP hardware with `size=0x2`, `gain=0x2`, `position=0x20 0x20`.
 * **Consequence:** Generated `src/fang_hwmon/osd_font.h` (42 glyphs, 2,688 bytes), implemented `fang-hwmon --apply-osd` (builds a dynamic 32-char template for timestamp + any custom uppercase text), wired `fang-isp-apply` to invoke it, deployed without reboot, and closed `BUG-016`.
 * **Refs:** `BUG-016`, `src/fang_hwmon/osd_font.h`, `src/fang_hwmon/main.c`, `custom_os/rootfs_overlay/usr/bin/fang-isp-apply`.
+
+## 2026-12-12: OSD upgraded to 16×16 TrueType fonts, local-time clock, and full UI controls
+
+* **Finding:** Hardware bit-probing (`osd_probe2.jpg`) revealed that `/proc/isp/osd/0/font` at `size=0x2` is actually **16×16 1bpp** (bytes 0..1 of each 4-byte row hold 16 pixels LSB-first per byte), and setting `bgd-transparent=0x00` yields a clean transparent background with no black box. Updating `/proc/isp/osd/0/txt` directly from `fang-hwmon` once per second (with `timestamp=0x0`) replaces the kernel's UTC-only clock with true local time + `/etc/TZ` abbreviation at zero `fork/exec` cost.
+* **Evidence:** Live 1080p snapshot (`Sala  2026-12-12 08:41:32 BRT`) with `Ubuntu Medium`, `gain=0x2`, `txt-transparent=0xd9` (85%), `bgd-transparent=0x00`.
+* **Consequence:** Added `scripts/gen_osd_fonts.py` generating 3 mixed-case 16×16 fonts (`sans`, `bold`, `mono`), added full OSD configuration (`ISP_OSD_FONT`, `ISP_OSD_POS`, `ISP_OSD_SCALE`, `ISP_OSD_ALPHA`, `ISP_OSD_BG`, `ISP_OSD_TZ`) and 1 Hz local clock to `fang-hwmon`, and exposed all controls on `www/cgi-bin/camera`.
+* **Refs:** `BUG-016`, `scripts/gen_osd_fonts.py`, `src/fang_hwmon/osd_font.h`, `src/fang_hwmon/main.c`, `custom_os/rootfs_overlay/usr/bin/fang-isp-apply`, `custom_os/rootfs_overlay/www/cgi-bin/camera`.
