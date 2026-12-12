@@ -50,6 +50,10 @@ MultiFramedRTPSink::MultiFramedRTPSink(UsageEnvironment& env,
 }
 
 MultiFramedRTPSink::~MultiFramedRTPSink() {
+  // XIAOFANG PATCH (BUG-015): stopPlaying() before deleting fOutBuf so
+  // StreamReplicator::deactivateStreamReplica() cannot memmove() from a freed
+  // buffer when ~MediaSink() runs after this destructor.
+  stopPlaying();
   delete fOutBuf;
 }
 

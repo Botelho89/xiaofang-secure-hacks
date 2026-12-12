@@ -327,7 +327,10 @@ void StreamReplica::copyReceivedFrame(StreamReplica* toReplica, StreamReplica* f
   toReplica->fFrameSize = fromReplica->fFrameSize - numNewBytesToTruncate;
   toReplica->fNumTruncatedBytes = fromReplica->fNumTruncatedBytes + numNewBytesToTruncate;
 
-  memmove(toReplica->fTo, fromReplica->fTo, toReplica->fFrameSize);
+  // XIAOFANG PATCH (BUG-015): guard against NULL buffers or zero-length copies.
+  if (toReplica->fTo != NULL && fromReplica->fTo != NULL && toReplica->fFrameSize > 0) {
+    memmove(toReplica->fTo, fromReplica->fTo, toReplica->fFrameSize);
+  }
   toReplica->fPresentationTime = fromReplica->fPresentationTime;
   toReplica->fDurationInMicroseconds = fromReplica->fDurationInMicroseconds;
 }

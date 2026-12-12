@@ -13,22 +13,16 @@ Make the project installable by other people with **factory-stock** cameras, and
 
 ## Last session (2026-12-12)
 
-* Implemented and deployed (zero reboot, reviewed by `embedded-reviewer`: initial `NO-GO` caught 4 real issues -> all fixed -> `GO WITH CONDITIONS`, rollback backups preserved in `/var/updates/bak/`):
-  * **TASK-012 (closed):** [`fang-boot-diag`](../../custom_os/rootfs_overlay/usr/bin/fang-boot-diag) persists bounded (16 KB cap) USB/Wi-Fi `dmesg`, `ifconfig -a`, `lsmod`, and masked `ps -w` (`-A admin:******`) to `/proc/1/root/media/mmcblk0p1/boot_diag.log` at `rcS` boot + 60 s and on Wi-Fi failure; added to `scripts/build_release.sh`.
-  * **BUG-011 (fix deployed, pending attended reboot test):** added `ensure_wlan0()` in [`01-network`](../../custom_os/rootfs_overlay/etc/scripts/01-network) (waits up to 10 s, reloads `8188eu.ko` once and waits 10 s, else logs `boot_diag.log` + fast blue LED blink at 100 ms).
-  * **BUG-006 (closed):** [`rcS`](../../custom_os/rootfs_overlay/etc/init.d/rcS) skips `insmod snx_isp.ko sensor=sc2135` when `/proc/isp/sensor/name` is already populated by stock `videomdprob.sh`.
-  * **TASK-006 (closed):** `udhcpc -x hostname:...` added in `01-network` and `rcS` fallback.
-  * Fixed [`04-logrotate`](../../custom_os/rootfs_overlay/etc/scripts/04-logrotate) to check `/proc/1/root/media/mmcblk0p1/custom_boot.log` (chroot mount namespace).
-* **TASK-005 (closed — 13-day soak) & BUG-015 (opened):** `192.168.10.110` ran **13 days, 9h54m** continuously (`16,360 KB` free, load `0.00`, clean `logread`), but `snx_rtsp_server_auth` hit a `SIGSEGV` on 2026-12-06 inside `StreamReplicator::deactivateStreamReplica()` during rapid reconnects from `192.168.10.100` (symbolized via `addr2line`, filed as `BUG-015`). Restarted RTSP (`PID 14896`), verified `fang-boot-diag manual`, ran `make test` (4/4) and `make hil_test` (**51/52**, only Tier 4 night-AE framecount at 05:48 `LDR=0`: 19 vs 20 frames).
-* **Earlier sessions:** `3e4f054` (closed `BUG-004`, `BUG-014`, `BUG-002`; HIL 52/52), `5fafaf9`–`26096ed` (`TASK-015` MicroSD firmware update system; HIL 51/51), `b8286fd`–`388b7a2` (`BUG-012`, `BUG-013`).
+* **BUG-015 (closed):** root-caused the 2026-12-06 `SIGSEGV` to `MultiFramedRTPSink::~MultiFramedRTPSink()` deleting `fOutBuf` before `~MediaSink()` called `stopPlaying()` -> `StreamReplicator::deactivateStreamReplica()` -> `memmove()` (use-after-free). Fixed in `MultiFramedRTPSink.cpp` (`stopPlaying()` before `delete fOutBuf`) + NULL guard in `StreamReplicator.cpp`, and added a lightweight double-fork backoff watchdog (`2->5->10->30 s` + `/tmp/rtsp.crash.log`) in [`20-rtsp-server`](../../custom_os/rootfs_overlay/etc/scripts/20-rtsp-server). Reviewed by `embedded-reviewer` (`GO WITH CONDITIONS`), deployed without reboot, verified live with 2 consecutive `kill -9` recoveries (`zombies=0`), clean `stop`/`start`, `5×2` overlapping A/V reconnect burst (zero crash), `make test` (4/4), and `make hil_test` (51/52 — only Tier 4 night-AE 1 IDR at 06:00 `LDR=0`).
+* **Earlier today (2026-12-12, `17d81ef`):** implemented & deployed without reboot **TASK-012** (`fang-boot-diag` on `/proc/1/root/media/mmcblk0p1/boot_diag.log`, masked `-A admin:******`), **BUG-011** (`ensure_wlan0()` in `01-network`, backups kept in `/var/updates/bak/` pending attended reboot), **BUG-006** (`rcS` sensor guard), **TASK-006** (`udhcpc -x hostname:...`), and closed **TASK-005** (13 days, 10h continuous uptime).
+* **Earlier sessions:** `3e4f054` (`BUG-004`, `BUG-014`, `BUG-002`; HIL 52/52), `5fafaf9`–`26096ed` (`TASK-015` MicroSD firmware update system; HIL 51/51), `b8286fd`–`388b7a2` (`BUG-012`, `BUG-013`).
 
 ## Next steps (in order)
 
-1. **[BUG-015](BACKLOG.md#bug-015):** investigate `StreamReplicator::deactivateStreamReplica()` SIGSEGV on rapid reconnects and add lightweight auto-restart supervision for `snx_rtsp_server_auth`.
-2. **[BUG-011](BACKLOG.md#bug-011):** when physically next to the camera, run an attended reboot/power-cycle check to exercise `rcS`, `fang-boot-diag boot` + `post60`, `udhcpc -x hostname:...`, and `ensure_wlan0()`, then clean up `/var/updates/bak/`.
-3. **[TASK-014](BACKLOG.md#task-014):** test in-session RTSP auth with VLC, go2rtc, Home Assistant and Frigate.
-4. **[TASK-001](BACKLOG.md#task-001):** run `prepare_sdcard.sh` (both modes) on a real card.
-5. **[BUG-001](BACKLOG.md#bug-001) / [ANL-001](BACKLOG.md#anl-001):** validate on a factory-stock 3.0.3.56 camera.
+1. **[BUG-011](BACKLOG.md#bug-011):** when physically next to the camera, run an attended reboot/power-cycle check to exercise `rcS`, `fang-boot-diag boot` + `post60`, `udhcpc -x hostname:...`, and `ensure_wlan0()`, then clean up `/var/updates/bak/`.
+2. **[TASK-014](BACKLOG.md#task-014):** test in-session RTSP auth with VLC, go2rtc, Home Assistant and Frigate.
+3. **[TASK-001](BACKLOG.md#task-001):** run `prepare_sdcard.sh` (both modes) on a real card.
+4. **[BUG-001](BACKLOG.md#bug-001) / [ANL-001](BACKLOG.md#anl-001):** validate on a factory-stock 3.0.3.56 camera.
 
 ## Blockers
 

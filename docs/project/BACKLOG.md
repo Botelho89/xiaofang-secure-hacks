@@ -18,7 +18,6 @@ The single list of everything that is known to be broken, unfinished or not yet 
 | [BUG-001](#bug-001) | P0 | Vendor cloud app and watchdog are not neutralized on factory-stock firmware | Open: fix designed, needs a factory-stock unit |
 | [ANL-001](#anl-001) | P0 | Factory-stock boot order and watchdog behavior | Open |
 | [BUG-011](#bug-011) | P1 | After a warm `reboot -f`, Wi-Fi may be missing and the camera never recovers | Fix deployed (`01-network` `ensure_wlan0`), pending attended reboot test |
-| [BUG-015](#bug-015) | P1 | `snx_rtsp_server_auth` crashed with SIGSEGV in `StreamReplicator::deactivateStreamReplica` after 7 days (no auto-restart) | Open: stack trace symbolized (2026-12-12) |
 | [ANL-006](#anl-006) | P1 | Why does the RTL8188EUS disappear after a warm reboot? | Open |
 | [TASK-013](#task-013) | P3 | Move hardware snapshots out of the H.264 read thread | Open: deferred on purpose |
 | [TASK-014](#task-014) | P2 | Check in-session RTSP auth with VLC, go2rtc and a real NVR | Open |
@@ -73,15 +72,6 @@ Questions to answer on a factory-stock unit, with a serial console or `custom_bo
 * **Status (2026-12-12):** `ensure_wlan0()` implemented in [`01-network`](../../custom_os/rootfs_overlay/etc/scripts/01-network) (waits up to 10 s for `/sys/class/net/wlan0`, reloads `8188eu.ko` once and waits 10 s, otherwise writes `boot_diag.log` via `fang-boot-diag wlan0-missing` and blinks blue LED fast at 100 ms), reviewed by `embedded-reviewer` (`GO WITH CONDITIONS`), and deployed to `192.168.10.110` without reboot (rollback backups kept in `/var/updates/bak/`).
 * **Done when:** attended reboot tests next to the camera confirm recovery or clear LED + `boot_diag.log` diagnostics.
 * **Until then:** don't reboot the camera remotely unless someone is next to it.
-
-<a id="bug-015"></a>
-### BUG-015: `snx_rtsp_server_auth` crashed with SIGSEGV in `StreamReplicator::deactivateStreamReplica` after 7 days
-
-* **Found:** 2026-12-12 during the 13-day soak inspection (see [journal](JOURNAL.md#2026-12-12-13-day-soak-test-and-rtsp-sigsegv-in-streamreplicator)).
-* **Problem:** On 2026-12-06 at 14:48 (after ~7 days continuous uptime), `snx_rtsp_server_auth` died with `SIGSEGV` at `0x41236014` inside `StreamReplicator::deactivateStreamReplica(StreamReplica*)` while tearing down `SimpleRTPSink` (audio) during rapid reconnects from `192.168.10.100`. Because nothing supervises `snx_rtsp_server_auth`, the stream stayed down until manually restarted (SSH, HTTP, and Wi-Fi stayed up for the full 13 days).
-* **Proposed fix:**
-  1. Investigate the lifetime/use-after-free in LIVE555 `StreamReplicator::deactivateStreamReplica()` / `AlsaDeviceSource` / `ServerMediaSubsession` when a client reconnects rapidly.
-  2. Add lightweight process supervision (auto-restart with backoff) for `snx_rtsp_server_auth` so a future crash self-heals within seconds.
 
 <a id="anl-006"></a>
 ### ANL-006: Why does the RTL8188EUS disappear after a warm reboot?
@@ -187,7 +177,8 @@ Each hardware snapshot allocates about 3.1 MB of contiguous DMA memory. Watch fo
 
 | ID | Closed | Title | Commit / notes |
 | :--- | :--- | :--- | :--- |
-| TASK-012 | 2026-12-12 | Persist bounded boot diagnostics to FAT32 (`fang-boot-diag`, `rcS` `boot` + `post60`, `build_release.sh`) | Writes capped 16 KB `boot_diag.log` to `/proc/1/root/media/mmcblk0p1` with RTSP `-A` credentials masked (`******`). Reviewed by `embedded-reviewer` (NO-GO → 4 fixes → GO WITH CONDITIONS), verified live on `192.168.10.110` |
+| BUG-015 | 2026-12-12 | `snx_rtsp_server_auth` SIGSEGV in `StreamReplicator::deactivateStreamReplica` after 7 days + no auto-restart | Fixed use-after-free in `MultiFramedRTPSink::~MultiFramedRTPSink()` (`stopPlaying()` before `delete fOutBuf`) + NULL guard in `StreamReplica::copyReceivedFrame()`, and added lightweight double-fork backoff watchdog (`2->5->10->30s` + `/tmp/rtsp.crash.log`) in `20-rtsp-server`. Reviewed (`GO WITH CONDITIONS`), verified live with 2× `kill -9` (`zombies=0`), `5×2` A/V reconnect burst, and HIL |
+| TASK-012 | 2026-12-12 | Persist bounded boot diagnostics to FAT32 (`fang-boot-diag`, `rcS` `boot` + `post60`, `build_release.sh`) | `17d81ef` — Writes capped 16 KB `boot_diag.log` to `/proc/1/root/media/mmcblk0p1` with RTSP `-A` credentials masked (`******`). Reviewed by `embedded-reviewer` (NO-GO → 4 fixes → GO WITH CONDITIONS), verified live on `192.168.10.110` |
 | BUG-006 | 2026-12-12 | `rcS` unconditionally ran `insmod snx_isp.ko sensor=sc2135` | Guarded with `if [ ! -f /proc/isp/sensor/name ]` so stock `videomdprob.sh` sensor auto-detection is preserved while keeping `sc2135` fallback |
 | TASK-006 | 2026-12-12 | Send system hostname in DHCP requests (`udhcpc -x hostname:...`) | Verified BusyBox `udhcpc` supports `-x OPT:VAL`; added sanitized `-x "hostname:$dhcp_host"` in `01-network` and `rcS` fallback |
 | TASK-005 | 2026-12-12 | Multi-day soak test | Confirmed `13 days, 9:54` continuous uptime on `192.168.10.110` (`16,360 KB` free, load `0.00`, clean `logread`, Wi-Fi/SSH/HTTP healthy); uncovered 7-day RTSP crash filed as `BUG-015` |

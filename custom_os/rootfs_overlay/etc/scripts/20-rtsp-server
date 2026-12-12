@@ -3,6 +3,7 @@
 # 20-rtsp-server - RTSP Streaming Server Manager (Sonix SN98600)
 # ==============================================================================
 PIDFILE="/var/run/rtsp-server.pid"
+WATCHDOG_PIDFILE="/var/run/rtsp-watchdog.pid"
 CONF_FILE="/etc/camera.conf"
 
 [ -f "$CONF_FILE" ] && . "$CONF_FILE"
@@ -64,10 +65,50 @@ start()
   echo "$!" > "$PIDFILE"
   sleep 1
   apply_isp
+
+  # Lightweight auto-restart supervisor (BUG-015): if snx_rtsp_server_auth ever
+  # dies unexpectedly, preserve /tmp/rtsp.crash.log and relaunch with backoff.
+  (
+    backoff=2
+    last_start="$(date +%s 2>/dev/null || echo 0)"
+    while true; do
+      sleep 5
+      [ -f "$WATCHDOG_PIDFILE" ] || exit 0
+      if ! pidof snx_rtsp_server_auth >/dev/null 2>&1 && ! pidof snx_rtsp_server >/dev/null 2>&1; then
+        [ -f "$WATCHDOG_PIDFILE" ] || exit 0
+        now="$(date +%s 2>/dev/null || echo 0)"
+        if [ $((now - last_start)) -ge 60 ] 2>/dev/null; then
+          backoff=2
+        fi
+        [ -s "$LOG" ] && cp -f "$LOG" /tmp/rtsp.crash.log 2>/dev/null || true
+        logger -t rtsp-watchdog "RTSP daemon exited unexpectedly; restarting in ${backoff}s" 2>/dev/null || true
+        echo "$(date '+%Y-%m-%d %H:%M:%S') [watchdog] RTSP daemon exited; restarting in ${backoff}s..." >>"$LOG" 2>/dev/null || true
+        sleep "$backoff"
+        [ -f "$WATCHDOG_PIDFILE" ] || exit 0
+        ( LD_LIBRARY_PATH=/usr/lib:$LD_LIBRARY_PATH $BIN $AUTH_ARG $ARGS </dev/null >>"$LOG" 2>&1 & echo "$!" > "$PIDFILE" )
+        last_start="$(date +%s 2>/dev/null || echo 0)"
+        sleep 1
+        apply_isp >/dev/null 2>&1 || true
+        case "$backoff" in
+          2)  backoff=5 ;;
+          5)  backoff=10 ;;
+          *)  backoff=30 ;;
+        esac
+      fi
+    done
+  ) </dev/null >/dev/null 2>&1 &
+  echo "$!" > "$WATCHDOG_PIDFILE"
 }
 
 stop()
 {
+  if [ -f "$WATCHDOG_PIDFILE" ]; then
+    wpid="$(cat "$WATCHDOG_PIDFILE" 2>/dev/null)"
+    rm -f "$WATCHDOG_PIDFILE" 2>/dev/null
+    if [ -n "$wpid" ]; then
+      kill "$wpid" 2>/dev/null || true
+    fi
+  fi
   pid="$(cat "$PIDFILE" 2>/dev/null)"
   if [ -n "$pid" ]; then
     kill "$pid" 2>/dev/null
