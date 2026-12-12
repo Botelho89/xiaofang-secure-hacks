@@ -17,8 +17,6 @@ The single list of everything that is known to be broken, unfinished or not yet 
 | :--- | :-: | :--- | :--- |
 | [BUG-001](#bug-001) | P0 | Vendor cloud app and watchdog are not neutralized on factory-stock firmware | Open: fix designed, needs a factory-stock unit |
 | [ANL-001](#anl-001) | P0 | Factory-stock boot order and watchdog behavior | Open |
-| [BUG-011](#bug-011) | P1 | After a warm `reboot -f`, Wi-Fi may be missing and the camera never recovers | Fix deployed (`01-network` `ensure_wlan0`), pending attended reboot test |
-| [ANL-006](#anl-006) | P1 | Why does the RTL8188EUS disappear after a warm reboot? | Open |
 | [TASK-013](#task-013) | P3 | Move hardware snapshots out of the H.264 read thread | Open: deferred on purpose |
 | [TASK-014](#task-014) | P2 | Check in-session RTSP auth with VLC, go2rtc and a real NVR | Open |
 | [TASK-001](#task-001) | P0 | Validate `prepare_sdcard.sh` on a real card (install and `--recovery`) | Open |
@@ -62,27 +60,6 @@ Questions to answer on a factory-stock unit, with a serial console or `custom_bo
 * When does `/etc/hotplug/sdcard` run `snx_autorun.sh`, relative to `singleBoadTest` and the `iSC3S` start at the end of the stock `rcS`?
 * Does `snx_wdt` start counting on `modprobe`, or only when `/dev/watchdog` is opened? What is its timeout, and does killing `iSC3S` without unloading it reboot the camera?
 * Does `iSC3S` respawn, or reconfigure `wlan0` or play voice prompts before it can be killed?
-
-<a id="bug-011"></a>
-### BUG-011: After a warm `reboot -f`, Wi-Fi may be missing and the camera never recovers
-
-* **Found:** 2026-11-28, [incident](JOURNAL.md#2026-11-28-incident-remote-reboot-left-the-camera-offline-until-a-power-cycle).
-* **Problem:** After `sync && reboot -f`, `01-network` found no `wlan0` (`No such device`). It started `udhcpc` in the background anyway and never retried the interface, so the camera stayed offline until someone power-cycled it. The web console's **Reboot Camera** button uses the same `reboot -f`, so users can hit this too.
-* **Proposed fix (needs embedded-reviewer GO):** in `01-network`, wait for `wlan0` to appear (bounded). If it is missing, unload and reload `8188eu.ko` once and wait again. If it is still missing, log it clearly to `custom_boot.log` and turn on a distinct LED pattern so the user knows to power-cycle. Whether a hardware reset through `snx_wdt` could replace the power cycle depends on ANL-006.
-* **Status (2026-12-12):** `ensure_wlan0()` implemented in [`01-network`](../../custom_os/rootfs_overlay/etc/scripts/01-network) (waits up to 10 s for `/sys/class/net/wlan0`, reloads `8188eu.ko` once and waits 10 s, otherwise writes `boot_diag.log` via `fang-boot-diag wlan0-missing` and blinks blue LED fast at 100 ms), reviewed by `embedded-reviewer` (`GO WITH CONDITIONS`), and deployed to `192.168.10.110` without reboot (rollback backups kept in `/var/updates/bak/`).
-* **Done when:** attended reboot tests next to the camera confirm recovery or clear LED + `boot_diag.log` diagnostics.
-* **Until then:** don't reboot the camera remotely unless someone is next to it.
-
-<a id="anl-006"></a>
-### ANL-006: Why does the RTL8188EUS disappear after a warm reboot?
-
-Questions:
-
-* Does `reboot -f` leave the USB Wi-Fi chip powered and in a state that fails enumeration?
-* Does the stock firmware toggle a GPIO that powers or resets the Wi-Fi module?
-* Does a watchdog reset (`snx_wdt`) behave like a cold boot?
-
-Collect `dmesg` from a failed boot, which TASK-012 makes possible. On a good cold boot (2026-11-28), `8188eu` loads from the stock `rcS` (`modprobe 8188eu`) before our chroot starts.
 
 <a id="task-013"></a>
 ### TASK-013: Move hardware snapshots out of the H.264 read thread
@@ -177,7 +154,9 @@ Each hardware snapshot allocates about 3.1 MB of contiguous DMA memory. Watch fo
 
 | ID | Closed | Title | Commit / notes |
 | :--- | :--- | :--- | :--- |
-| BUG-015 | 2026-12-12 | `snx_rtsp_server_auth` SIGSEGV in `StreamReplicator::deactivateStreamReplica` after 7 days + no auto-restart | Fixed use-after-free in `MultiFramedRTPSink::~MultiFramedRTPSink()` (`stopPlaying()` before `delete fOutBuf`) + NULL guard in `StreamReplica::copyReceivedFrame()`, and added lightweight double-fork backoff watchdog (`2->5->10->30s` + `/tmp/rtsp.crash.log`) in `20-rtsp-server`. Reviewed (`GO WITH CONDITIONS`), verified live with 2× `kill -9` (`zombies=0`), `5×2` A/V reconnect burst, and HIL |
+| ANL-006 | 2026-12-12 | Root cause of RTL8188EUS disappearing after warm `reboot -f` | Captured in real failure on attended warm reboot #5 via `boot_diag.log`: `hub 1-0:1.0: unable to enumerate USB device on port 1`. Stock firmware has no Wi-Fi power GPIO; cold power-cycle always recovers |
+| BUG-011 | 2026-12-12 | After warm `reboot -f`, missing `wlan0` left camera silently offline with no diagnostics or LED signal | `ensure_wlan0()` in `01-network` waits 10 s, resets `snx_ehci.0` (`unbind`/`bind`) + reloads `8188eu.ko`, and on hardware enumeration failure writes `boot_diag.log` (`wlan0-missing`) + blinks blue LED fast (100 ms). Verified live on real failure (Reboot #5) + 4 clean 17 s warm reboots |
+| BUG-015 | 2026-12-12 | `snx_rtsp_server_auth` SIGSEGV in `StreamReplicator::deactivateStreamReplica` after 7 days + no auto-restart | `36754c0` — Fixed use-after-free in `MultiFramedRTPSink::~MultiFramedRTPSink()` (`stopPlaying()` before `delete fOutBuf`) + NULL guard in `StreamReplica::copyReceivedFrame()`, and added lightweight double-fork backoff watchdog (`2->5->10->30s` + `/tmp/rtsp.crash.log`) in `20-rtsp-server`. Reviewed (`GO WITH CONDITIONS`), verified live with 2× `kill -9` (`zombies=0`), `5×2` A/V reconnect burst, and HIL |
 | TASK-012 | 2026-12-12 | Persist bounded boot diagnostics to FAT32 (`fang-boot-diag`, `rcS` `boot` + `post60`, `build_release.sh`) | `17d81ef` — Writes capped 16 KB `boot_diag.log` to `/proc/1/root/media/mmcblk0p1` with RTSP `-A` credentials masked (`******`). Reviewed by `embedded-reviewer` (NO-GO → 4 fixes → GO WITH CONDITIONS), verified live on `192.168.10.110` |
 | BUG-006 | 2026-12-12 | `rcS` unconditionally ran `insmod snx_isp.ko sensor=sc2135` | Guarded with `if [ ! -f /proc/isp/sensor/name ]` so stock `videomdprob.sh` sensor auto-detection is preserved while keeping `sc2135` fallback |
 | TASK-006 | 2026-12-12 | Send system hostname in DHCP requests (`udhcpc -x hostname:...`) | Verified BusyBox `udhcpc` supports `-x OPT:VAL`; added sanitized `-x "hostname:$dhcp_host"` in `01-network` and `rcS` fallback |

@@ -60,9 +60,16 @@ ensure_wlan0() {
     w=$((w + 1))
   done
 
-  net_log "[!] wlan0 still missing; reloading 8188eu kernel module once..."
+  net_log "[!] wlan0 still missing; resetting snx_ehci.0 USB host and reloading 8188eu..."
   rmmod 8188eu 2>/dev/null || true
-  sleep 2
+  if [ -w /sys/bus/platform/drivers/snx_ehci/unbind ] && [ -w /sys/bus/platform/drivers/snx_ehci/bind ]; then
+    printf '%s' "snx_ehci.0" > /sys/bus/platform/drivers/snx_ehci/unbind 2>/dev/null || net_log "[!] snx_ehci.0 unbind failed"
+    sleep 2
+    printf '%s' "snx_ehci.0" > /sys/bus/platform/drivers/snx_ehci/bind 2>/dev/null || net_log "[!] snx_ehci.0 bind failed"
+    sleep 3
+  else
+    sleep 2
+  fi
   if [ -f /lib/modules/2.6.35.12/kernel/drivers/8188eu.ko ]; then
     insmod /lib/modules/2.6.35.12/kernel/drivers/8188eu.ko 2>/dev/null || true
   fi

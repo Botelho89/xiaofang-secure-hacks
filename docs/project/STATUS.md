@@ -13,16 +13,17 @@ Make the project installable by other people with **factory-stock** cameras, and
 
 ## Last session (2026-12-12)
 
-* **BUG-015 (closed):** root-caused the 2026-12-06 `SIGSEGV` to `MultiFramedRTPSink::~MultiFramedRTPSink()` deleting `fOutBuf` before `~MediaSink()` called `stopPlaying()` -> `StreamReplicator::deactivateStreamReplica()` -> `memmove()` (use-after-free). Fixed in `MultiFramedRTPSink.cpp` (`stopPlaying()` before `delete fOutBuf`) + NULL guard in `StreamReplicator.cpp`, and added a lightweight double-fork backoff watchdog (`2->5->10->30 s` + `/tmp/rtsp.crash.log`) in [`20-rtsp-server`](../../custom_os/rootfs_overlay/etc/scripts/20-rtsp-server). Reviewed by `embedded-reviewer` (`GO WITH CONDITIONS`), deployed without reboot, verified live with 2 consecutive `kill -9` recoveries (`zombies=0`), clean `stop`/`start`, `5×2` overlapping A/V reconnect burst (zero crash), `make test` (4/4), and `make hil_test` (51/52 — only Tier 4 night-AE 1 IDR at 06:00 `LDR=0`).
-* **Earlier today (2026-12-12, `17d81ef`):** implemented & deployed without reboot **TASK-012** (`fang-boot-diag` on `/proc/1/root/media/mmcblk0p1/boot_diag.log`, masked `-A admin:******`), **BUG-011** (`ensure_wlan0()` in `01-network`, backups kept in `/var/updates/bak/` pending attended reboot), **BUG-006** (`rcS` sensor guard), **TASK-006** (`udhcpc -x hostname:...`), and closed **TASK-005** (13 days, 10h continuous uptime).
+* **BUG-011 & ANL-006 (closed — attended reboot testing):** ran consecutive warm `reboot -f` tests next to the camera. Reboots #1–#4 returned in 17 s each (verifying `rcS` sensor guard, `udhcpc -x hostname:iSmartCam`, `boot_diag.log` `boot`/`post60`, and RTSP + watchdog startup). Reboot #5 reproduced the hardware failure, and `fang-boot-diag` captured the exact root cause in `boot_diag.log`: `hub 1-0:1.0: unable to enumerate USB device on port 1` (stock firmware has no Wi-Fi power GPIO), while `ensure_wlan0()` flashed the fast blue LED alert as designed. Added `snx_ehci.0` `unbind`/`bind` USB host reset before `insmod 8188eu.ko` in `01-network` (reviewed `GO WITH CONDITIONS`), cleaned `/var/updates/bak/`.
+* **BUG-015 (closed, `36754c0`):** fixed `MultiFramedRTPSink::~MultiFramedRTPSink()` use-after-free (`stopPlaying()` before `delete fOutBuf`) + `StreamReplica::copyReceivedFrame()` NULL guard + lightweight double-fork backoff watchdog in `20-rtsp-server` (verified with 2× `kill -9`, `5×2` A/V reconnect burst, HIL).
+* **Earlier today (2026-12-12, `17d81ef`):** implemented & deployed **TASK-012** (`fang-boot-diag`), **BUG-006** (`rcS` sensor guard), **TASK-006** (`udhcpc -x hostname:...`), and closed **TASK-005** (13 days, 10h continuous uptime).
 * **Earlier sessions:** `3e4f054` (`BUG-004`, `BUG-014`, `BUG-002`; HIL 52/52), `5fafaf9`–`26096ed` (`TASK-015` MicroSD firmware update system; HIL 51/51), `b8286fd`–`388b7a2` (`BUG-012`, `BUG-013`).
 
 ## Next steps (in order)
 
-1. **[BUG-011](BACKLOG.md#bug-011):** when physically next to the camera, run an attended reboot/power-cycle check to exercise `rcS`, `fang-boot-diag boot` + `post60`, `udhcpc -x hostname:...`, and `ensure_wlan0()`, then clean up `/var/updates/bak/`.
-2. **[TASK-014](BACKLOG.md#task-014):** test in-session RTSP auth with VLC, go2rtc, Home Assistant and Frigate.
-3. **[TASK-001](BACKLOG.md#task-001):** run `prepare_sdcard.sh` (both modes) on a real card.
-4. **[BUG-001](BACKLOG.md#bug-001) / [ANL-001](BACKLOG.md#anl-001):** validate on a factory-stock 3.0.3.56 camera.
+1. **[TASK-008](BACKLOG.md#task-008):** add HTTP Basic Auth or token option for `snapshot.cgi` (Home Assistant `still_image_url` compatibility).
+2. **[TASK-009](BACKLOG.md#task-009):** replace `03-button-daemon` + `fang-ir-control` shell polling loops with a single lightweight C daemon.
+3. **[TASK-007](BACKLOG.md#task-007):** prebuilt MicroSD `.img` builder for Windows/macOS users.
+4. **[TASK-014](BACKLOG.md#task-014) / [TASK-001](BACKLOG.md#task-001) / [BUG-001](BACKLOG.md#bug-001):** test with external RTSP clients (VLC/go2rtc/Frigate), real SD card test of `prepare_sdcard.sh`, and factory-stock 3.0.3.56 validation.
 
 ## Blockers
 
