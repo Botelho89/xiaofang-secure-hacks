@@ -13,17 +13,17 @@ Make the project installable by other people with **factory-stock** cameras, and
 
 ## Last session (2026-12-12)
 
-* **BUG-011 & ANL-006 (closed — attended reboot testing):** ran consecutive warm `reboot -f` tests next to the camera. Reboots #1–#4 returned in 17 s each (verifying `rcS` sensor guard, `udhcpc -x hostname:iSmartCam`, `boot_diag.log` `boot`/`post60`, and RTSP + watchdog startup). Reboot #5 reproduced the hardware failure, and `fang-boot-diag` captured the exact root cause in `boot_diag.log`: `hub 1-0:1.0: unable to enumerate USB device on port 1` (stock firmware has no Wi-Fi power GPIO), while `ensure_wlan0()` flashed the fast blue LED alert as designed. Added `snx_ehci.0` `unbind`/`bind` USB host reset before `insmod 8188eu.ko` in `01-network` (reviewed `GO WITH CONDITIONS`), cleaned `/var/updates/bak/`.
-* **BUG-015 (closed, `36754c0`):** fixed `MultiFramedRTPSink::~MultiFramedRTPSink()` use-after-free (`stopPlaying()` before `delete fOutBuf`) + `StreamReplica::copyReceivedFrame()` NULL guard + lightweight double-fork backoff watchdog in `20-rtsp-server` (verified with 2× `kill -9`, `5×2` A/V reconnect burst, HIL).
-* **Earlier today (2026-12-12, `17d81ef`):** implemented & deployed **TASK-012** (`fang-boot-diag`), **BUG-006** (`rcS` sensor guard), **TASK-006** (`udhcpc -x hostname:...`), and closed **TASK-005** (13 days, 10h continuous uptime).
+* **TASK-008 (closed):** implemented opt-in 32-hex **Snapshot API Token** (`?token=...`) in [`func.cgi`](../../custom_os/rootfs_overlay/www/cgi-bin/func.cgi), [`snapshot.cgi`](../../custom_os/rootfs_overlay/www/cgi-bin/snapshot.cgi), and [`security`](../../custom_os/rootfs_overlay/www/cgi-bin/security) (BusyBox 1.22 `httpd` does not export `HTTP_AUTHORIZATION` to CGIs). Disabled by default, generated/rotated/disabled via CSRF, stored `0600` in `/etc/fang_web.conf`. Deployed without reboot; HIL **53/53 (100.0%)** in `144.32 s`.
+* **BUG-011 & ANL-006 (closed, `9ddad45`):** attended warm-reboot testing captured `hub 1-0:1.0: unable to enumerate USB device on port 1` on reboot #5; added `snx_ehci.0` `unbind`/`bind` reset in `01-network`, cleaned `/var/updates/bak/`.
+* **BUG-015 (closed, `36754c0`):** fixed `MultiFramedRTPSink::~MultiFramedRTPSink()` use-after-free + added lightweight double-fork backoff watchdog in `20-rtsp-server`.
+* **Earlier today (2026-12-12, `17d81ef`):** implemented **TASK-012** (`fang-boot-diag`), **BUG-006** (`rcS` sensor guard), **TASK-006** (`udhcpc -x hostname:...`), and closed **TASK-005** (13 days, 10h continuous uptime).
 * **Earlier sessions:** `3e4f054` (`BUG-004`, `BUG-014`, `BUG-002`; HIL 52/52), `5fafaf9`–`26096ed` (`TASK-015` MicroSD firmware update system; HIL 51/51), `b8286fd`–`388b7a2` (`BUG-012`, `BUG-013`).
 
 ## Next steps (in order)
 
-1. **[TASK-008](BACKLOG.md#task-008):** add HTTP Basic Auth or token option for `snapshot.cgi` (Home Assistant `still_image_url` compatibility).
-2. **[TASK-009](BACKLOG.md#task-009):** replace `03-button-daemon` + `fang-ir-control` shell polling loops with a single lightweight C daemon.
-3. **[TASK-007](BACKLOG.md#task-007):** prebuilt MicroSD `.img` builder for Windows/macOS users.
-4. **[TASK-014](BACKLOG.md#task-014) / [TASK-001](BACKLOG.md#task-001) / [BUG-001](BACKLOG.md#bug-001):** test with external RTSP clients (VLC/go2rtc/Frigate), real SD card test of `prepare_sdcard.sh`, and factory-stock 3.0.3.56 validation.
+1. **[TASK-009](BACKLOG.md#task-009):** replace `03-button-daemon` + `fang-ir-control` shell polling loops with a single lightweight C daemon.
+2. **[TASK-007](BACKLOG.md#task-007):** prebuilt MicroSD `.img` builder for Windows/macOS users.
+3. **[TASK-014](BACKLOG.md#task-014) / [TASK-001](BACKLOG.md#task-001) / [BUG-001](BACKLOG.md#bug-001):** test with external RTSP clients (VLC/go2rtc/Frigate), real SD card test of `prepare_sdcard.sh`, and factory-stock 3.0.3.56 validation.
 
 ## Blockers
 
@@ -43,7 +43,7 @@ Make the project installable by other people with **factory-stock** cameras, and
 
 ### Verification baseline
 
-**Latest run (2026-11-29, after BUG-004/014/002 deploy): 52/52 (100.0%)** in `187.99 s` (adds Tier 4 BUG-014 12-request unauthenticated `SETUP` burst check and Tier 7 `401`-before-`453` ordering check). Tier 4: `12/12` unauthenticated `SETUP` returned `401` (`fds 7 -> 7`). Tier 7: 2 clients `11.7 s` each, authenticated client #3 refused with `453 Not Enough Bandwidth` while unauthenticated #3 received `401 Unauthorized`, `20/20` snapshots in `20.7 s` with 4 hardware captures, `25/25` HTTP status requests, net RAM delta `328 KB` with `0` zombies, abandoned session reclaimed (`fds 7 -> 11 -> 7`, encoder `active -> idle`). `/tmp/rtsp.log` logged only 35 lines across the entire 3-minute run.
+**Latest run (2026-12-12, after TASK-008 deploy): 53/53 (100.0%)** in `144.32 s` (adds Tier 5 `Snapshot CGI API Token Auth Lifecycle`). Tier 4: `12/12` unauthenticated `SETUP` returned `401` (`fds 8 -> 8`). Tier 5: unauthenticated snapshot `401`, invalid token `401`, generated token cookie-less JPEG `200`, disabled token `401`. Tier 7: 2 clients `10.9 s` each, authenticated #3 refused `453` while unauthenticated #3 received `401`, `20/20` snapshots in `14.0 s` with 3 hardware captures, `25/25` HTTP status requests, net RAM delta `60 KB` with `0` zombies, abandoned session reclaimed (`fds 8 -> 12 -> 8`, encoder `active -> idle`).
 
 * **Host Unit Tests (`make test`):** **4/4 suites PASSED** (`test_alaw`, `test_dsp_filter`, `test_h264_sps`, and `test_update.sh` 11/11 checks).
 * **HIL Qualification Suite (`make hil_test` against `192.168.10.110`):** **46/46 PASSED (100.0%)** in `161.46s` across all 7 tiers:

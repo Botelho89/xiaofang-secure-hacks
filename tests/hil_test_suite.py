@@ -523,6 +523,57 @@ def test_tier5_web_and_snapshot():
         dt = (time.time() - t0) * 1000
         record_test("Snapshot CGI JPEG Marker Integrity", "Tier 5", False, str(e), dt)
 
+    # 5.5b Snapshot API Token Lifecycle (TASK-008: invalid 401 -> generate -> cookie-less JPEG -> disable -> 401)
+    t0 = time.time()
+    try:
+        # 1. Invalid token must be rejected with 401
+        bad_ok = False
+        try:
+            urllib.request.urlopen(f"{snap_url}?token=00000000000000000000000000000000", timeout=5)
+        except urllib.error.HTTPError as e:
+            bad_ok = (e.code == 401)
+
+        # 2. Fetch CSRF from /cgi-bin/security and generate token
+        with opener.open(f"{BASE_HTTP}/cgi-bin/security", timeout=5) as resp:
+            sec_html = resp.read().decode(errors="ignore")
+        m_csrf = re.search(r'name="csrf"\s+value="([a-f0-9]+)"', sec_html)
+        csrf_val = m_csrf.group(1) if m_csrf else ""
+        had_token = ("disable_snap_token" in sec_html)
+
+        gen_body = urllib.parse.urlencode({"csrf": csrf_val, "form_action": "gen_snap_token"}).encode()
+        with opener.open(urllib.request.Request(f"{BASE_HTTP}/cgi-bin/security", data=gen_body), timeout=5) as resp:
+            gen_html = resp.read().decode(errors="ignore")
+        m_tok = re.search(r'snapshot\.cgi\?token=([a-f0-9]{16,64})', gen_html)
+        tok = m_tok.group(1) if m_tok else ""
+
+        # 3. Fetch snapshot WITHOUT cookies using the token
+        tok_jpeg_ok = False
+        if tok:
+            with urllib.request.urlopen(f"{snap_url}?token={tok}", timeout=5) as resp:
+                tdata = resp.read()
+                tok_jpeg_ok = (resp.getcode() == 200 and tdata[:2] == b'\xff\xd8' and b'\xff\xd9' in tdata[-16:])
+
+        # 4. Disable token (restore clean default) and verify revoked token returns 401
+        revoked_ok = False
+        if not had_token:
+            dis_body = urllib.parse.urlencode({"csrf": csrf_val, "form_action": "disable_snap_token"}).encode()
+            with opener.open(urllib.request.Request(f"{BASE_HTTP}/cgi-bin/security", data=dis_body), timeout=5) as resp:
+                resp.read()
+            try:
+                urllib.request.urlopen(f"{snap_url}?token={tok}", timeout=5)
+            except urllib.error.HTTPError as e:
+                revoked_ok = (e.code == 401)
+        else:
+            revoked_ok = True
+
+        dt = (time.time() - t0) * 1000
+        passed = bad_ok and bool(tok) and tok_jpeg_ok and revoked_ok
+        record_test("Snapshot CGI API Token Auth Lifecycle (TASK-008)", "Tier 5", passed,
+                    f"invalid=401({bad_ok}), token_jpeg={tok_jpeg_ok}, revoked=401({revoked_ok})", dt)
+    except Exception as e:
+        dt = (time.time() - t0) * 1000
+        record_test("Snapshot CGI API Token Auth Lifecycle (TASK-008)", "Tier 5", False, str(e), dt)
+
     # 5.6 Firmware Update Endpoint Security & Status
     t0 = time.time()
     try:

@@ -28,7 +28,6 @@ The single list of everything that is known to be broken, unfinished or not yet 
 | [TASK-007](#task-007) | P2 | Prebuilt card image for Windows/macOS users | Open |
 | [BUG-003](#bug-003) | P3 | `libsnx_rc` "Can find folder rc->rc_folder" message on FPS change | Open (cosmetic; stock firmware ships no `/etc/rc/rc.ini`) |
 | [BUG-005](#bug-005) | P2 | Plain `reboot` hangs; `reboot -f` is unreliable too (see BUG-011) | Open (workaround in place) |
-| [TASK-008](#task-008) | P3 | Token or HTTP Basic auth option for `snapshot.cgi` | Open |
 | [TASK-009](#task-009) | P3 | Single C supervisor daemon instead of shell polling loops | Open |
 | [TASK-010](#task-010) | P3 | Monitor `snx_vb2` DMA fragmentation on long uptimes | Open |
 | [TASK-011](#task-011) | P3 | Idea: optional permanent install of the rootfs in `mtd2` | Idea: needs explicit approval |
@@ -128,11 +127,6 @@ The vendor rate-control library prints `Can find folder rc->rc_folder, default f
 
 `reboot` waits on kernel modules inside the chroot and never completes. The web console and the docs use `sync && reboot -f`, but that has left Wi-Fi missing at least once ([BUG-011](#bug-011)). The root cause of both has not been analyzed.
 
-<a id="task-008"></a>
-### TASK-008: Token or HTTP Basic auth for `snapshot.cgi`
-
-`snapshot.cgi` requires the `fang_sid` session cookie. Home Assistant `still_image_url` polling needs a cookie-less option, such as HTTP Basic auth or a pre-shared token.
-
 <a id="task-009"></a>
 ### TASK-009: Single C supervisor daemon
 
@@ -154,8 +148,9 @@ Each hardware snapshot allocates about 3.1 MB of contiguous DMA memory. Watch fo
 
 | ID | Closed | Title | Commit / notes |
 | :--- | :--- | :--- | :--- |
-| ANL-006 | 2026-12-12 | Root cause of RTL8188EUS disappearing after warm `reboot -f` | Captured in real failure on attended warm reboot #5 via `boot_diag.log`: `hub 1-0:1.0: unable to enumerate USB device on port 1`. Stock firmware has no Wi-Fi power GPIO; cold power-cycle always recovers |
-| BUG-011 | 2026-12-12 | After warm `reboot -f`, missing `wlan0` left camera silently offline with no diagnostics or LED signal | `ensure_wlan0()` in `01-network` waits 10 s, resets `snx_ehci.0` (`unbind`/`bind`) + reloads `8188eu.ko`, and on hardware enumeration failure writes `boot_diag.log` (`wlan0-missing`) + blinks blue LED fast (100 ms). Verified live on real failure (Reboot #5) + 4 clean 17 s warm reboots |
+| TASK-008 | 2026-12-12 | Pre-shared Snapshot API Token (`?token=...`) for cookie-less `snapshot.cgi` polling (Home Assistant / Frigate) | Disabled by default; generated/rotated/disabled with CSRF on `/cgi-bin/security`, stored `0600` in `/etc/fang_web.conf` via atomic `write_web_auth_config()`. HIL **53/53 (100.0%)** (`invalid=401`, `token_jpeg=200`, `revoked=401`) |
+| ANL-006 | 2026-12-12 | Root cause of RTL8188EUS disappearing after warm `reboot -f` | `9ddad45` — Captured in real failure on attended warm reboot #5 via `boot_diag.log`: `hub 1-0:1.0: unable to enumerate USB device on port 1`. Stock firmware has no Wi-Fi power GPIO; cold power-cycle always recovers |
+| BUG-011 | 2026-12-12 | After warm `reboot -f`, missing `wlan0` left camera silently offline with no diagnostics or LED signal | `9ddad45` — `ensure_wlan0()` in `01-network` waits 10 s, resets `snx_ehci.0` (`unbind`/`bind`) + reloads `8188eu.ko`, and on hardware enumeration failure writes `boot_diag.log` (`wlan0-missing`) + blinks blue LED fast (100 ms). Verified live on real failure (Reboot #5) + 4 clean 17 s warm reboots |
 | BUG-015 | 2026-12-12 | `snx_rtsp_server_auth` SIGSEGV in `StreamReplicator::deactivateStreamReplica` after 7 days + no auto-restart | `36754c0` — Fixed use-after-free in `MultiFramedRTPSink::~MultiFramedRTPSink()` (`stopPlaying()` before `delete fOutBuf`) + NULL guard in `StreamReplica::copyReceivedFrame()`, and added lightweight double-fork backoff watchdog (`2->5->10->30s` + `/tmp/rtsp.crash.log`) in `20-rtsp-server`. Reviewed (`GO WITH CONDITIONS`), verified live with 2× `kill -9` (`zombies=0`), `5×2` A/V reconnect burst, and HIL |
 | TASK-012 | 2026-12-12 | Persist bounded boot diagnostics to FAT32 (`fang-boot-diag`, `rcS` `boot` + `post60`, `build_release.sh`) | `17d81ef` — Writes capped 16 KB `boot_diag.log` to `/proc/1/root/media/mmcblk0p1` with RTSP `-A` credentials masked (`******`). Reviewed by `embedded-reviewer` (NO-GO → 4 fixes → GO WITH CONDITIONS), verified live on `192.168.10.110` |
 | BUG-006 | 2026-12-12 | `rcS` unconditionally ran `insmod snx_isp.ko sensor=sc2135` | Guarded with `if [ ! -f /proc/isp/sensor/name ]` so stock `videomdprob.sh` sensor auto-detection is preserved while keeping `sc2135` fallback |

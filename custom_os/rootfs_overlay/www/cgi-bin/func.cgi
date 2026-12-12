@@ -48,10 +48,50 @@ WEB_USER="admin"
 WEB_SALT="$def_salt"
 WEB_HASH="$def_hash"
 IS_DEFAULT_PASS="1"
+SNAPSHOT_TOKEN=""
 EOF
     chmod 600 "$WEB_AUTH_FILE"
   fi
+  SNAPSHOT_TOKEN=""
   . "$WEB_AUTH_FILE"
+}
+
+write_web_auth_config()
+{
+  local tmp="${WEB_AUTH_FILE}.tmp.$$"
+  umask 077
+  cat << EOF > "$tmp"
+WEB_USER="${WEB_USER:-admin}"
+WEB_SALT="${WEB_SALT}"
+WEB_HASH="${WEB_HASH}"
+IS_DEFAULT_PASS="${IS_DEFAULT_PASS:-0}"
+SNAPSHOT_TOKEN="${SNAPSHOT_TOKEN}"
+EOF
+  chmod 600 "$tmp"
+  mv -f "$tmp" "$WEB_AUTH_FILE"
+  sync
+}
+
+check_snapshot_token()
+{
+  init_auth_config
+  [ -n "$SNAPSHOT_TOKEN" ] && [ "${#SNAPSHOT_TOKEN}" -ge 16 ] || return 1
+  [ -n "$QUERY_STRING" ] || return 1
+  local raw_tok=""
+  local old_ifs="$IFS"
+  IFS='&'
+  for pair in $QUERY_STRING; do
+    case "$pair" in
+      token=*)
+        raw_tok="${pair#token=}"
+        break
+        ;;
+    esac
+  done
+  IFS="$old_ifs"
+  [ -n "$raw_tok" ] || return 1
+  local clean_tok="$(printf '%s' "$raw_tok" | tr -cd 'a-fA-F0-9')"
+  [ "$clean_tok" = "$raw_tok" ] && [ "$clean_tok" = "$SNAPSHOT_TOKEN" ]
 }
 
 url_decode()

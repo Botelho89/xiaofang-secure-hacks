@@ -190,3 +190,10 @@ Detailed write-ups live in the technical studies:
 * **Evidence:** `/proc/1/root/media/mmcblk0p1/boot_diag.log.1` (`tag=wlan0-missing`), `/proc/1/root/media/mmcblk0p1/custom_boot.log.1`, and physical observation of the fast-blinking blue LED alert during reboot #5.
 * **Consequence:** Added `snx_ehci.0` `unbind`/`bind` USB host controller reset ahead of `insmod 8188eu.ko` in `01-network` (`ensure_wlan0()`), verified clean service state after power-cycle, removed `/var/updates/bak/`, and closed both `ANL-006` and `BUG-011`. Recommendation remains: prefer a physical power-cycle over remote `reboot -f` when nobody is near the camera.
 * **Refs:** `ANL-006`, `BUG-011`, `custom_os/rootfs_overlay/etc/scripts/01-network`.
+
+## 2026-12-12: BusyBox httpd lacks HTTP_AUTHORIZATION; Snapshot API Token added (TASK-008)
+
+* **Finding:** BusyBox 1.22 `httpd` on the camera does not export `HTTP_AUTHORIZATION` to CGIs (it only handles `Authorization: Basic` internally via `/etc/httpd.conf`), and BusyBox lacks a standalone `base64` applet (though `uudecode -o -` decodes base64).
+* **Evidence:** `strings /bin/busybox | grep -iE 'HTTP_AUTHORIZATION|REMOTE_USER|AUTH_TYPE'` showed only `REMOTE_USER` and `AUTH_TYPE=Basic`, no `HTTP_AUTHORIZATION`.
+* **Consequence:** Implemented an opt-in 32-hex pre-shared **Snapshot API Token** (`?token=...`) in `func.cgi`, `snapshot.cgi`, and `www/cgi-bin/security` (disabled by default, stored `0600` in `/etc/fang_web.conf` via atomic `write_web_auth_config()`), enabling Home Assistant `still_image_url` and Frigate without exposing the admin/SSH password. Verified in HIL (**53/53 — 100.0%**).
+* **Refs:** `TASK-008`, `custom_os/rootfs_overlay/www/cgi-bin/func.cgi`, `custom_os/rootfs_overlay/www/cgi-bin/snapshot.cgi`, `custom_os/rootfs_overlay/www/cgi-bin/security`, `tests/hil_test_suite.py`.
