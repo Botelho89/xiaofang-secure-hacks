@@ -225,3 +225,13 @@ Detailed write-ups live in the technical studies:
 * **Evidence:** `make test` (**5/5 suites**, including `tests/test_sdcard_image.sh` verifying MBR offsets, FAT32 LFN byte-for-byte `snx_autorun.sh`, `e2fsck -fn`, `User: 0 Group: 0`, symlinks, `0600`/`0644` modes, and clean Wi-Fi placeholder). Also confirmed 4 days, 11h53m continuous uptime on `192.168.10.110` with `0` zombies, `crash_log=none`, `72 KB` RAM delta, and live local-time OSD.
 * **Consequence:** Closed `TASK-007`. Added `scripts/build_sdcard_image.sh`, `make sdcard_image`, `tests/test_sdcard_image.sh`, and Windows/macOS flashing instructions in `docs/user/INSTALL.md`.
 * **Refs:** `TASK-007`, `scripts/build_sdcard_image.sh`, `tests/test_sdcard_image.sh`, `Makefile`, `docs/user/INSTALL.md`.
+
+## 2026-12-16: Snapshot stall measurement (`TASK-013`), GStreamer `rtspsrc` (`TASK-014`), and DMA buddyinfo (`TASK-010`)
+
+* **Finding:**
+  1. Measuring `ffprobe` packet PTS gaps over 12 s while triggering 2 hardware JPEG snapshots (`SIGUSR1`) produced `311` video packets (`25.9 fps` avg) with a maximum inter-frame gap of **116.2 ms** (~3 frames) — far smaller than the earlier ~350 ms estimate.
+  2. GStreamer `rtspsrc` (independent RTSP client, both TCP and UDP, H.264 + PCMA) authenticated `DESCRIBE`/`SETUP`/`PLAY`/`TEARDOWN` cleanly (`admitted (1/2) -> released (0/2)` in `/tmp/rtsp.log`).
+  3. `/proc/buddyinfo` after 4 days, 11h53m continuous uptime showed `Node 0, zone Normal: 3 24 14 6 6 2 2 5 1 2 0` (2× 2 MB and 5× 512 KB contiguous blocks free, zero DMA allocation failures).
+* **Evidence:** `ffprobe` top-10 gaps `[116.2, 107.9, 92.0, 75.7, 60.1, ...] ms`; `gst-launch-1.0 -e rtspsrc` TCP (7.93 s) and UDP (5.95 s) clean EOS + `/tmp/rtsp.log`.
+* **Consequence:** Closed `TASK-013` as unnecessary (avoiding risky concurrent calls into proprietary `libsnx_vc.so`). Updated `TASK-014` with GStreamer verification.
+* **Refs:** `TASK-013`, `TASK-014`, `TASK-010`.

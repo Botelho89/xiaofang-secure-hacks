@@ -17,8 +17,7 @@ The single list of everything that is known to be broken, unfinished or not yet 
 | :--- | :-: | :--- | :--- |
 | [BUG-001](#bug-001) | P0 | Vendor cloud app and watchdog are not neutralized on factory-stock firmware | Open: fix designed, needs a factory-stock unit |
 | [ANL-001](#anl-001) | P0 | Factory-stock boot order and watchdog behavior | Open |
-| [TASK-013](#task-013) | P3 | Move hardware snapshots out of the H.264 read thread | Open: deferred on purpose |
-| [TASK-014](#task-014) | P2 | Check in-session RTSP auth with VLC, go2rtc and a real NVR | Open |
+| [TASK-014](#task-014) | P2 | Check in-session RTSP auth with VLC, go2rtc and a real NVR | Partially verified (`ffmpeg`, `rtsp_probe`, GStreamer `rtspsrc` TCP+UDP passed); VLC/go2rtc/Frigate pending |
 | [TASK-001](#task-001) | P0 | Validate `prepare_sdcard.sh` on a real card (install and `--recovery`) | Open |
 | [ANL-002](#anl-002) | P1 | Which stock services listen on a factory-stock unit (Telnet, boa, FTP)? | Open |
 | [TASK-004](#task-004) | P1 | Rotate default passwords on the dev unit | Open |
@@ -58,15 +57,10 @@ Questions to answer on a factory-stock unit, with a serial console or `custom_bo
 * Does `snx_wdt` start counting on `modprobe`, or only when `/dev/watchdog` is opened? What is its timeout, and does killing `iSC3S` without unloading it reboot the camera?
 * Does `iSC3S` respawn, or reconfigure `wlan0` or play voice prompts before it can be killed?
 
-<a id="task-013"></a>
-### TASK-013: Move hardware snapshots out of the H.264 read thread
-
-Each capture (`snx_process_snapshot_request()`) opens, starts, reads, stops and closes the JPEG codec inside `snx98600_video_read`, freezing every stream twice for about 0.17 s. With the 5 s capture limit (BUG-012) this costs at most about 0.35 s per 5 s, so it was deferred. Moving the capture to its own thread needs evidence that the vendor `snx_codec_*` calls are safe to run concurrently with the H.264 `m2m` path. The stall may also come from the ISP reconfiguring, in which case a thread won't help. Measure first: video gaps with ffprobe while forcing captures.
-
 <a id="task-014"></a>
 ### TASK-014: Check in-session RTSP auth with real clients
 
-Since BUG-013, every RTSP command needs Digest auth. ffmpeg (HIL) and `rtsp_probe` are verified. The reviewer checked VLC's LIVE555 client, go2rtc and NVRs in code only. Play the stream with each of them, plus Home Assistant and Frigate, and confirm that GET_PARAMETER keep-alives and TEARDOWN get 200.
+Since BUG-013, every RTSP command needs Digest auth. `ffmpeg` (HIL), `rtsp_probe`, and GStreamer `rtspsrc` (TCP + UDP, H.264 + PCMA, verified 2026-12-16) all pass `DESCRIBE`/`SETUP`/`PLAY`/`TEARDOWN` cleanly (`admitted -> released`). Remaining: play the stream with VLC, go2rtc, Home Assistant and Frigate, and confirm GET_PARAMETER keep-alives get 200.
 
 <a id="task-001"></a>
 ### TASK-001: Validate `prepare_sdcard.sh` on a real card
@@ -136,7 +130,8 @@ Each hardware snapshot allocates about 3.1 MB of contiguous DMA memory. Watch fo
 
 | ID | Closed | Title | Commit / notes |
 | :--- | :--- | :--- | :--- |
-| TASK-007 | 2026-12-16 | Prebuilt MicroSD `.img.gz` builder for Windows/macOS/Linux (`scripts/build_sdcard_image.sh`, `make sdcard_image`) | Rootless 129 MiB MBR image (`p1` 64 MiB FAT32 `FANG_BOOT` + `p2` 64 MiB ext2 `FANG_ROOTFS` with `root:root` via `unshare -r`, ~4.0 MB `.img.gz`) + `--recovery` mode (~9.6 MB). Automated `tests/test_sdcard_image.sh` validates MBR, `fsck.vfat -n`, FAT32 LFN content, `e2fsck -fn`, `debugfs` permissions/symlinks, and clean Wi-Fi placeholder (`make test` 5/5) |
+| TASK-013 | 2026-12-16 | Measure hardware snapshot stall before deciding on separate thread | Measured via `ffprobe` over 12 s with 2 forced `SIGUSR1` captures (`311` video packets, `25.9 fps` avg): max inter-frame gap was only `116.2 ms` (~3 frames). Closed as unnecessary (risk of concurrent vendor `libsnx_vc` calls outweighs a 116 ms gap capped at 1 per 5 s) |
+| TASK-007 | 2026-12-16 | Prebuilt MicroSD `.img.gz` builder for Windows/macOS/Linux (`scripts/build_sdcard_image.sh`, `make sdcard_image`) | `e9305e3` — Rootless 129 MiB MBR image (`p1` 64 MiB FAT32 `FANG_BOOT` + `p2` 64 MiB ext2 `FANG_ROOTFS` with `root:root` via `unshare -r`, ~4.0 MB `.img.gz`) + `--recovery` mode (~9.6 MB). Automated `tests/test_sdcard_image.sh` validates MBR, `fsck.vfat -n`, FAT32 LFN content, `e2fsck -fn`, `debugfs` permissions/symlinks, and clean Wi-Fi placeholder (`make test` 5/5) |
 | BUG-016 | 2026-12-12 | Display Video Timestamp (OSD Overlay) did not render on video (`font`/`template` empty, `gain=0x0`) | `f04a996`, `9a4b341` — Decoded SN98600 ISP OSD hardware format, embedded 3 TrueType 16×16 fonts in `src/fang_hwmon/osd_font.h`, added 1 Hz local-time + TZ clock in `fang-hwmon` and full UI controls in `www/cgi-bin/camera` |
 | TASK-009 | 2026-12-12 | Unified C hardware supervisor `fang-hwmon` replacing `03-button-daemon` + `fang-ir-control` shell polling loops | `56dab75` — 14 KB ARMv5 stripped ELF (`libc.so.0` only, 32-bit `time_t`, `256 KB` RSS vs two shells + ~216k forks/day). Direct sysfs GPIO 2 polling, `SIGHUP` reload, double-fork background exec, packaged in `build_release.sh` & `fang-update`. Reviewed (`GO WITH CONDITIONS`), HIL **53/53 (100.0%)** |
 | TASK-008 | 2026-12-12 | Pre-shared Snapshot API Token (`?token=...`) for cookie-less `snapshot.cgi` polling (Home Assistant / Frigate) | `de3aec6` — Disabled by default; generated/rotated/disabled with CSRF on `/cgi-bin/security`, stored `0600` in `/etc/fang_web.conf` via atomic `write_web_auth_config()`. HIL **53/53 (100.0%)** (`invalid=401`, `token_jpeg=200`, `revoked=401`) |

@@ -14,7 +14,9 @@ Make the project installable by other people with **factory-stock** cameras and 
 ## Last session (2026-12-16)
 
 * Verified 4.5-day soak health on `192.168.10.110` (`up 4 days, 11:53`, load `0.16`, `0` zombies, `crash_log=none`, same `rtsp=1006` and `hwmon=21746` PIDs, only `72 KB` RAM delta, live local-time OSD `Sala  2026-12-16 18:24:56 BRT`).
-* **TASK-007 (closed):** built rootless MicroSD image generator [`scripts/build_sdcard_image.sh`](../../scripts/build_sdcard_image.sh) + `make sdcard_image` (and `--recovery` mode for 3.0.3.56 downgrade), producing a `4.0 MB` `.img.gz` + `.sha256` (`129 MiB` MBR: `64 MiB` FAT32 `FANG_BOOT` + `64 MiB` ext2 `FANG_ROOTFS` with `root:root` via `unshare -r`, clean Wi-Fi placeholder). Added [`tests/test_sdcard_image.sh`](../../tests/test_sdcard_image.sh) (`make test` **5/5 suites PASSED**) and documented Windows/macOS flashing in [`docs/user/INSTALL.md`](../user/INSTALL.md).
+* **TASK-007 (closed, `e9305e3`):** built rootless MicroSD image generator [`scripts/build_sdcard_image.sh`](../../scripts/build_sdcard_image.sh) + `make sdcard_image` (and `--recovery` mode), [`tests/test_sdcard_image.sh`](../../tests/test_sdcard_image.sh) (`make test` **5/5**), and updated [`docs/user/INSTALL.md`](../user/INSTALL.md).
+* **TASK-013 (closed — measured):** `ffprobe` over 12 s with 2 forced hardware snapshots showed `25.9 fps` avg and max inter-frame gap of only `116.2 ms` (~3 frames); moving snapshots to a separate thread is unnecessary.
+* **TASK-014 (progress) & TASK-010 (checked):** verified GStreamer `rtspsrc` (TCP + UDP, H.264 + PCMA) Digest auth + clean `TEARDOWN`; checked `/proc/buddyinfo` after 4.5 days uptime (`2`× 2 MB + `5`× 512 KB contiguous blocks free, healthy).
 * **Earlier session (2026-12-12):** closed **BUG-016 + OSD v2** (`f04a996`, `9a4b341`), **TASK-009** (`56dab75` `fang-hwmon`), **TASK-008** (`de3aec6` Snapshot API Token), **BUG-011 & ANL-006** (`9ddad45`), **BUG-015** (`36754c0`), and **TASK-012 / BUG-006 / TASK-006 / TASK-005** (`17d81ef`).
 
 ## Next steps (in order)
