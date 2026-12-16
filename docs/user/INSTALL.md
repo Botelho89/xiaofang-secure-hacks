@@ -17,7 +17,7 @@ This guide takes a Xiaomi XiaoFang 1080p (XiaoFang 1S / iSmartAlarm Spot) that s
 | XiaoFang camera + 5V/1A micro-USB power supply | A weak USB port or cable causes random reboots. |
 | MicroSD card | 8–32 GB, high-endurance if you plan to record 24/7 (tested up to 64 GB). **It will be erased.** |
 | USB card reader | |
-| A Linux computer | Needed only to prepare the card. On Windows/macOS, boot an Ubuntu live USB or use a Linux VM with the card reader passed through. |
+| A computer (Windows, macOS, or Linux) | On Windows/macOS, flash the prebuilt `.img.gz` with [balenaEtcher](https://etcher.balena.io/) or [Raspberry Pi Imager](https://www.raspberrypi.com/software/). On Linux, you can either flash the `.img.gz` or run `prepare_sdcard.sh`. |
 | A paperclip | Only if you need the firmware downgrade (step 4). |
 | A 2.4 GHz Wi-Fi network (WPA/WPA2) | The camera's Wi-Fi chip doesn't support 5 GHz or WPA3-only networks. |
 
@@ -47,6 +47,14 @@ The OS only boots on stock firmware **3.0.3.56 or older**, because later version
 ---
 
 ## 1. Prepare the MicroSD card
+
+### Option A — Flash a prebuilt `.img.gz` (Windows, macOS, or Linux)
+
+1. Download `xiaofang-os-<version>-sdcard.img.gz` from the project releases (or build it on Linux without root via `make sdcard_image`).
+2. Open **balenaEtcher** or **Raspberry Pi Imager**, select the `.img.gz` file, pick your MicroSD card, and flash.
+3. *(Optional)* Re-insert the card, open the `FANG_BOOT` partition, copy `wifi.txt.example` to `wifi.txt`, and fill in your Wi-Fi `ssid=` and `password=`. If you skip this, the camera opens its `XiaoFang-XXXX` setup hotspot on first boot.
+
+### Option B — Prepare the card directly on Linux (`prepare_sdcard.sh`)
 
 1. Insert the card into the reader and find its device name. Compare the list before and after inserting the card, and check that the size matches:
    ```bash

@@ -2,28 +2,26 @@
 
 > **Read this first when resuming work.** It holds the current focus and the next steps. Every open item is in [BACKLOG.md](BACKLOG.md), and the history of findings is in [JOURNAL.md](JOURNAL.md). Update this page at the end of every work session (see the session protocol in [`AGENTS.md`](../../AGENTS.md)).
 
-**Last session:** 2026-12-12  
+**Last session:** 2026-12-16  
 **Target device:** Xiaomi XiaoFang 1S (Sonix SN98600 / SC2135 / RTL8188EUS)
 
 ---
 
 ## Current focus
 
-Make the project installable by other people with **factory-stock** cameras, and harden long-term stability (`BUG-015`, `BUG-011`).
+Make the project installable by other people with **factory-stock** cameras and ship ready-to-flash MicroSD images.
 
-## Last session (2026-12-12)
+## Last session (2026-12-16)
 
-* **BUG-016 + OSD v2 (closed):** fixed and upgraded hardware ISP OSD overlay with 3 embedded 16×16 TrueType fonts (`Ubuntu Medium`, `DejaVu Sans Bold`, `DejaVu Sans Mono`, mixed-case via [`scripts/gen_osd_fonts.py`](../../scripts/gen_osd_fonts.py) -> [`src/fang_hwmon/osd_font.h`](../../src/fang_hwmon/osd_font.h)), real-time local-time clock + optional timezone (`BRT`) updated 1×/sec in [`fang-hwmon`](../../src/fang_hwmon/main.c) (zero `fork/exec`), transparent background (`bgd-transparent=0x00`) or soft dark box, and full Web UI controls in [`www/cgi-bin/camera`](../../custom_os/rootfs_overlay/www/cgi-bin/camera) (position, font, size, opacity, background, timezone). Visually verified on live 1080p snapshot (`Sala  2026-12-12 08:41:32 BRT`).
-* **TASK-009 (closed, `56dab75`):** built and deployed unified C hardware supervisor [`fang-hwmon`](../../src/fang_hwmon/main.c) (`18 KB` with OSD font, sole `DT_NEEDED: libc.so.0`, `256 KB` RSS) replacing `03-button-daemon` and `fang-ir-control` shell polling loops; HIL **53/53 (100.0%)**.
-* **TASK-008 (closed, `de3aec6`):** opt-in 32-hex **Snapshot API Token** (`?token=...`) in `func.cgi`, `snapshot.cgi`, and `security`; HIL **53/53 (100.0%)**.
-* **BUG-011 & ANL-006 (closed, `9ddad45`):** attended warm-reboot testing captured `hub 1-0:1.0: unable to enumerate USB device on port 1` on reboot #5; added `snx_ehci.0` `unbind`/`bind` reset in `01-network`.
-* **BUG-015 (closed, `36754c0`):** fixed `MultiFramedRTPSink::~MultiFramedRTPSink()` use-after-free + added lightweight double-fork backoff watchdog in `20-rtsp-server`.
-* **Earlier today (2026-12-12, `17d81ef`):** implemented **TASK-012** (`fang-boot-diag`), **BUG-006** (`rcS` sensor guard), **TASK-006** (`udhcpc -x hostname:...`), and closed **TASK-005** (13 days, 10h continuous uptime).
+* Verified 4.5-day soak health on `192.168.10.110` (`up 4 days, 11:53`, load `0.16`, `0` zombies, `crash_log=none`, same `rtsp=1006` and `hwmon=21746` PIDs, only `72 KB` RAM delta, live local-time OSD `Sala  2026-12-16 18:24:56 BRT`).
+* **TASK-007 (closed):** built rootless MicroSD image generator [`scripts/build_sdcard_image.sh`](../../scripts/build_sdcard_image.sh) + `make sdcard_image` (and `--recovery` mode for 3.0.3.56 downgrade), producing a `4.0 MB` `.img.gz` + `.sha256` (`129 MiB` MBR: `64 MiB` FAT32 `FANG_BOOT` + `64 MiB` ext2 `FANG_ROOTFS` with `root:root` via `unshare -r`, clean Wi-Fi placeholder). Added [`tests/test_sdcard_image.sh`](../../tests/test_sdcard_image.sh) (`make test` **5/5 suites PASSED**) and documented Windows/macOS flashing in [`docs/user/INSTALL.md`](../user/INSTALL.md).
+* **Earlier session (2026-12-12):** closed **BUG-016 + OSD v2** (`f04a996`, `9a4b341`), **TASK-009** (`56dab75` `fang-hwmon`), **TASK-008** (`de3aec6` Snapshot API Token), **BUG-011 & ANL-006** (`9ddad45`), **BUG-015** (`36754c0`), and **TASK-012 / BUG-006 / TASK-006 / TASK-005** (`17d81ef`).
 
 ## Next steps (in order)
 
-1. **[TASK-007](BACKLOG.md#task-007):** prebuilt MicroSD `.img` builder for Windows/macOS users.
-2. **[TASK-014](BACKLOG.md#task-014) / [TASK-001](BACKLOG.md#task-001) / [BUG-001](BACKLOG.md#bug-001):** test with external RTSP clients (VLC/go2rtc/Frigate), real SD card test of `prepare_sdcard.sh`, and factory-stock 3.0.3.56 validation.
+1. **[TASK-014](BACKLOG.md#task-014):** test in-session RTSP auth with external clients (VLC, go2rtc, Home Assistant, Frigate).
+2. **[TASK-001](BACKLOG.md#task-001):** test `prepare_sdcard.sh` (or flashing the new `.img.gz`) on a spare MicroSD card.
+3. **[BUG-001](BACKLOG.md#bug-001) / [ANL-001](BACKLOG.md#anl-001):** validate on a factory-stock 3.0.3.56 camera.
 
 ## Blockers
 

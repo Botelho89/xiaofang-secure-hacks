@@ -5,7 +5,7 @@
 TOOLCHAIN_PATH ?= $(HOME)/.toolchains/armv5-eabi--uclibc--stable-2024.05-1/bin
 CROSS_COMPILE  ?= arm-linux-
 
-.PHONY: all src test hil_test release clean install_overlay
+.PHONY: all src test hil_test release sdcard_image clean install_overlay
 
 all: src
 
@@ -17,6 +17,9 @@ install_overlay:
 
 release:
 	./scripts/build_release.sh
+
+sdcard_image:
+	./scripts/build_sdcard_image.sh
 
 test:
 	@echo ">>> Running host unit test suite..."

@@ -31,6 +31,9 @@ run: all
 	@echo ">>> Running ./test_update.sh..."
 	@./test_update.sh
 	@echo ""
+	@echo ">>> Running ./test_sdcard_image.sh..."
+	@./test_sdcard_image.sh
+	@echo ""
 	@echo "=========================================================="
 	@echo " [ALL TESTS PASSED] All unit tests completed successfully!"
 	@echo "=========================================================="

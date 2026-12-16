@@ -218,3 +218,10 @@ Detailed write-ups live in the technical studies:
 * **Evidence:** Live 1080p snapshot (`Sala  2026-12-12 08:41:32 BRT`) with `Ubuntu Medium`, `gain=0x2`, `txt-transparent=0xd9` (85%), `bgd-transparent=0x00`.
 * **Consequence:** Added `scripts/gen_osd_fonts.py` generating 3 mixed-case 16×16 fonts (`sans`, `bold`, `mono`), added full OSD configuration (`ISP_OSD_FONT`, `ISP_OSD_POS`, `ISP_OSD_SCALE`, `ISP_OSD_ALPHA`, `ISP_OSD_BG`, `ISP_OSD_TZ`) and 1 Hz local clock to `fang-hwmon`, and exposed all controls on `www/cgi-bin/camera`.
 * **Refs:** `BUG-016`, `scripts/gen_osd_fonts.py`, `src/fang_hwmon/osd_font.h`, `src/fang_hwmon/main.c`, `custom_os/rootfs_overlay/usr/bin/fang-isp-apply`, `custom_os/rootfs_overlay/www/cgi-bin/camera`.
+
+## 2026-12-16: Rootless MicroSD `.img.gz` builder (`TASK-007`) and 4.5-day soak check
+
+* **Finding:** `mke2fs -t ext2 -d <dir> -E root_owner=0:0` only sets `uid=0` on the root inode, leaving files copied via `-d` owned by the invoking user (`uid=1000`). Wrapping `mke2fs -d` in `unshare -r` (Linux user namespace) sets `uid=0 gid=0` (`root:root`) across the entire ext2 tree without requiring `sudo` or loop devices. Combined with a stdlib Python FAT32 LFN writer (or `mcopy` when present), full `129 MiB` MBR images (`4.0 MB` `.img.gz`) build completely rootless and pass `fsck.vfat -n`, `e2fsck -fn`, and `debugfs` verification.
+* **Evidence:** `make test` (**5/5 suites**, including `tests/test_sdcard_image.sh` verifying MBR offsets, FAT32 LFN byte-for-byte `snx_autorun.sh`, `e2fsck -fn`, `User: 0 Group: 0`, symlinks, `0600`/`0644` modes, and clean Wi-Fi placeholder). Also confirmed 4 days, 11h53m continuous uptime on `192.168.10.110` with `0` zombies, `crash_log=none`, `72 KB` RAM delta, and live local-time OSD.
+* **Consequence:** Closed `TASK-007`. Added `scripts/build_sdcard_image.sh`, `make sdcard_image`, `tests/test_sdcard_image.sh`, and Windows/macOS flashing instructions in `docs/user/INSTALL.md`.
+* **Refs:** `TASK-007`, `scripts/build_sdcard_image.sh`, `tests/test_sdcard_image.sh`, `Makefile`, `docs/user/INSTALL.md`.

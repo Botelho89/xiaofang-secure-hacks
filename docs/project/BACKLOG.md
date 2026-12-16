@@ -25,7 +25,6 @@ The single list of everything that is known to be broken, unfinished or not yet 
 | [ANL-003](#anl-003) | P2 | Which partitions does the `FIRMWARE_660R.bin` downgrade rewrite? | Open |
 | [ANL-004](#anl-004) | P2 | Can the Mi Home app still pair a XiaoFang today? | Open |
 | [ANL-005](#anl-005) | P2 | Which sensor variants exist in the field? | Open |
-| [TASK-007](#task-007) | P2 | Prebuilt card image for Windows/macOS users | Open |
 | [BUG-003](#bug-003) | P3 | `libsnx_rc` "Can find folder rc->rc_folder" message on FPS change | Open (cosmetic; stock firmware ships no `/etc/rc/rc.ini`) |
 | [BUG-005](#bug-005) | P2 | Plain `reboot` hangs; `reboot -f` is unreliable too (see BUG-011) | Open (workaround in place) |
 | [TASK-010](#task-010) | P3 | Monitor `snx_vb2` DMA fragmentation on long uptimes | Open |
@@ -107,11 +106,6 @@ The install guide mentions inheriting Wi-Fi from a Mi Home pairing. If the cloud
 
 Collect the `dmesg` and `/proc/isp` output from other users' units (XiaoFang 1S, iSmartAlarm Spot, different production batches) to learn which sensors actually occur. Decides whether BUG-006 matters.
 
-<a id="task-007"></a>
-### TASK-007: Prebuilt card image for Windows/macOS users
-
-`prepare_sdcard.sh` requires Linux. Publish a `.img` per release (built on a loop device) that users can flash with balenaEtcher or Raspberry Pi Imager. Wi-Fi is then set with `wifi.txt` or the setup hotspot.
-
 ---
 
 ## P3: Nice to have / ideas
@@ -142,7 +136,8 @@ Each hardware snapshot allocates about 3.1 MB of contiguous DMA memory. Watch fo
 
 | ID | Closed | Title | Commit / notes |
 | :--- | :--- | :--- | :--- |
-| BUG-016 | 2026-12-12 | Display Video Timestamp (OSD Overlay) did not render on video (`font`/`template` empty, `gain=0x0`) | Decoded SN98600 ISP OSD hardware format (`2048 B = 32 x 64 B` per-byte 2bpp-reversed glyphs from stock `12x16_scale_x1.font`, `size=0x2`, `gain=0x2`). Embedded 42-glyph charset in `src/fang_hwmon/osd_font.h`, added `fang-hwmon --apply-osd` (dynamic 32-char template for any custom text + timestamp), wired into `fang-isp-apply`, visually verified on live 1080p snapshot |
+| TASK-007 | 2026-12-16 | Prebuilt MicroSD `.img.gz` builder for Windows/macOS/Linux (`scripts/build_sdcard_image.sh`, `make sdcard_image`) | Rootless 129 MiB MBR image (`p1` 64 MiB FAT32 `FANG_BOOT` + `p2` 64 MiB ext2 `FANG_ROOTFS` with `root:root` via `unshare -r`, ~4.0 MB `.img.gz`) + `--recovery` mode (~9.6 MB). Automated `tests/test_sdcard_image.sh` validates MBR, `fsck.vfat -n`, FAT32 LFN content, `e2fsck -fn`, `debugfs` permissions/symlinks, and clean Wi-Fi placeholder (`make test` 5/5) |
+| BUG-016 | 2026-12-12 | Display Video Timestamp (OSD Overlay) did not render on video (`font`/`template` empty, `gain=0x0`) | `f04a996`, `9a4b341` — Decoded SN98600 ISP OSD hardware format, embedded 3 TrueType 16×16 fonts in `src/fang_hwmon/osd_font.h`, added 1 Hz local-time + TZ clock in `fang-hwmon` and full UI controls in `www/cgi-bin/camera` |
 | TASK-009 | 2026-12-12 | Unified C hardware supervisor `fang-hwmon` replacing `03-button-daemon` + `fang-ir-control` shell polling loops | `56dab75` — 14 KB ARMv5 stripped ELF (`libc.so.0` only, 32-bit `time_t`, `256 KB` RSS vs two shells + ~216k forks/day). Direct sysfs GPIO 2 polling, `SIGHUP` reload, double-fork background exec, packaged in `build_release.sh` & `fang-update`. Reviewed (`GO WITH CONDITIONS`), HIL **53/53 (100.0%)** |
 | TASK-008 | 2026-12-12 | Pre-shared Snapshot API Token (`?token=...`) for cookie-less `snapshot.cgi` polling (Home Assistant / Frigate) | `de3aec6` — Disabled by default; generated/rotated/disabled with CSRF on `/cgi-bin/security`, stored `0600` in `/etc/fang_web.conf` via atomic `write_web_auth_config()`. HIL **53/53 (100.0%)** (`invalid=401`, `token_jpeg=200`, `revoked=401`) |
 | ANL-006 | 2026-12-12 | Root cause of RTL8188EUS disappearing after warm `reboot -f` | `9ddad45` — Captured in real failure on attended warm reboot #5 via `boot_diag.log`: `hub 1-0:1.0: unable to enumerate USB device on port 1`. Stock firmware has no Wi-Fi power GPIO; cold power-cycle always recovers |
