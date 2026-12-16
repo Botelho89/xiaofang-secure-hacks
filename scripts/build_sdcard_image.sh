@@ -31,9 +31,24 @@ MODE="os"
 VERSION=""
 
 usage() {
-    echo "Usage:"
-    echo "  $0 [version]          Build prebuilt XiaoFang Secure OS MicroSD image (.img.gz)"
-    echo "  $0 --recovery         Build stock 3.0.3.56 downgrade MicroSD image (.img.gz)"
+    cat << EOF
+XiaoFang Secure OS - Rootless Prebuilt MicroSD Image Builder
+
+Usage:
+  $0 [version]          Build prebuilt XiaoFang Secure OS image (.img.gz)
+  $0 --recovery         Build stock 3.0.3.56 downgrade/recovery image (.img.gz)
+  $0 -h | --help        Show this help message
+
+Modes:
+  (default)   Builds a 129 MiB MBR image (~4 MB .img.gz) in build/images/ with:
+                p1 (64 MiB FAT32, FANG_BOOT) + p2 (64 MiB ext2, FANG_ROOTFS).
+              Ready to flash on Windows/macOS/Linux with balenaEtcher or
+              Raspberry Pi Imager. No root/sudo required.
+
+  --recovery  Builds a 65 MiB MBR image (~9.6 MB .img.gz) containing only
+              FIRMWARE_660R.bin (stock 3.0.3.56) for cameras whose stock
+              firmware is newer than 3.0.3.56 and ignores snx_autorun.sh.
+EOF
 }
 
 while [ "$#" -gt 0 ]; do

@@ -13,12 +13,39 @@ OVERLAY_SRC="$SCRIPT_DIR/custom_os/rootfs_overlay"
 RECOVERY_IMG="$SCRIPT_DIR/stock_firmware/downgrade_recovery/FIRMWARE_660R.bin"
 
 usage() {
-  echo "Usage:"
-  echo "  sudo $0 /dev/sdX              Install XiaoFang Secure OS on the card"
-  echo "  sudo $0 --recovery /dev/sdX   Make a stock-firmware downgrade card"
-  echo "                                (FAT32 + FIRMWARE_660R.bin, version 3.0.3.56)"
-  echo ""
-  echo "Example: sudo $0 /dev/sdb   (or /dev/mmcblk0)"
+  cat << EOF
+XiaoFang Secure OS - MicroSD Card Provisioning Tool (Sonix SN98600)
+
+Usage:
+  sudo $0 <DEVICE>              Install XiaoFang Secure OS (normal mode)
+  sudo $0 --recovery <DEVICE>   Create stock 3.0.3.56 downgrade/recovery card
+  $0 -h | --help                Show this help message
+
+Modes:
+  (default)   Normal installation — formats the card with two partitions:
+                p1 (256 MiB FAT32, FANG_BOOT):   boot trigger (snx_autorun.sh),
+                                                 flags, wifi.txt.example, logs.
+                p2 (rest of card, ext2, FANG_ROOTFS): full XiaoFang Secure OS.
+              Optionally prompts for your 2.4 GHz Wi-Fi credentials.
+
+  --recovery  Stock firmware downgrade (version 3.0.3.56) — formats the card
+              with a single FAT32 partition (FANG_RECOV) containing only
+              FIRMWARE_660R.bin. Use this ONLY if your camera runs a newer
+              stock firmware (> 3.0.3.56) that ignores the Secure OS card:
+                1. Flash --recovery, insert card, hold SETUP (~15s) while
+                   plugging in power to restore stock 3.0.3.56.
+                2. Re-run this script WITHOUT --recovery to install the OS.
+
+Examples:
+  sudo $0 /dev/sdb                  # Install XiaoFang Secure OS
+  sudo $0 /dev/mmcblk0              # Built-in SD card reader
+  sudo $0 --recovery /dev/sdb       # Create 3.0.3.56 downgrade card
+
+Notes:
+  - Always pass the whole disk (/dev/sdb, /dev/mmcblk0), NOT a partition.
+  - The script refuses to touch the disk hosting your computer's OS.
+  - Full step-by-step guide: docs/user/INSTALL.md
+EOF
 }
 
 MODE="install"
@@ -134,7 +161,9 @@ if [ "$MODE" = "recovery" ]; then
   parted -s "$TARGET_DEV" set 1 lba on
   sleep 2
   partprobe "$TARGET_DEV" 2>/dev/null || true
+  udevadm settle 2>/dev/null || true
   sleep 1
+  unmount_target
   R_DEV="$(part_name 1)"
   if [ ! -b "$R_DEV" ]; then
     echo "[-] Error: partition $R_DEV was not created properly."
@@ -208,7 +237,9 @@ parted -s "$TARGET_DEV" mkpart primary ext2 257MiB 100%
 
 sleep 2
 partprobe "$TARGET_DEV" 2>/dev/null || true
+udevadm settle 2>/dev/null || true
 sleep 1
+unmount_target
 
 P1_DEV="$(part_name 1)"
 P2_DEV="$(part_name 2)"
