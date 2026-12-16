@@ -18,7 +18,6 @@ The single list of everything that is known to be broken, unfinished or not yet 
 | [BUG-001](#bug-001) | P0 | Vendor cloud app and watchdog are not neutralized on factory-stock firmware | Open: fix designed, needs a factory-stock unit |
 | [ANL-001](#anl-001) | P0 | Factory-stock boot order and watchdog behavior | Open |
 | [TASK-014](#task-014) | P2 | Check in-session RTSP auth with VLC, go2rtc and a real NVR | Partially verified (`ffmpeg`, `rtsp_probe`, GStreamer `rtspsrc` TCP+UDP passed); VLC/go2rtc/Frigate pending |
-| [TASK-001](#task-001) | P0 | Validate `prepare_sdcard.sh` on a real card (install and `--recovery`) | Open |
 | [ANL-002](#anl-002) | P1 | Which stock services listen on a factory-stock unit (Telnet, boa, FTP)? | Open |
 | [TASK-004](#task-004) | P1 | Rotate default passwords on the dev unit | Open |
 | [ANL-003](#anl-003) | P2 | Which partitions does the `FIRMWARE_660R.bin` downgrade rewrite? | Open |
@@ -61,11 +60,6 @@ Questions to answer on a factory-stock unit, with a serial console or `custom_bo
 ### TASK-014: Check in-session RTSP auth with real clients
 
 Since BUG-013, every RTSP command needs Digest auth. `ffmpeg` (HIL), `rtsp_probe`, and GStreamer `rtspsrc` (TCP + UDP, H.264 + PCMA, verified 2026-12-16) all pass `DESCRIBE`/`SETUP`/`PLAY`/`TEARDOWN` cleanly (`admitted -> released`). Remaining: play the stream with VLC, go2rtc, Home Assistant and Frigate, and confirm GET_PARAMETER keep-alives get 200.
-
-<a id="task-001"></a>
-### TASK-001: Validate `prepare_sdcard.sh` on a real card
-
-The 2026-11-28 rewrite (dependency check, whole-disk check, host-disk guard that also works through LVM, `--recovery` mode, no plaintext `wifi.txt` on FAT32) passed `bash -n` and a dry run of the guard, but it has not been run against a card yet. Test both modes with a USB reader (`/dev/sdX`) and, if possible, a built-in reader (`/dev/mmcblk0`, which uses the `p1` partition naming).
 
 ---
 
@@ -130,6 +124,7 @@ Each hardware snapshot allocates about 3.1 MB of contiguous DMA memory. Watch fo
 
 | ID | Closed | Title | Commit / notes |
 | :--- | :--- | :--- | :--- |
+| TASK-001 | 2026-12-16 | Validate `prepare_sdcard.sh` on a real card (install, `--recovery`, and host-disk guard) | `2556fe1` — Validated on an 8 GB MicroSD (`/dev/sdd`, USB reader): `--recovery` produced `FANG_RECOV` FAT32, normal install produced `FANG_BOOT` (256 MiB FAT32) + `FANG_ROOTFS` (7 GiB ext2, all files `root:root` and `0755` exec bits verified via `udisksctl`), and host-disk guard (`BUG-008`) rejected `/dev/sda` (`sda -> LUKS -> LVM -> /`) immediately before any prompt. Also added `udevadm settle` + pre-`mkfs` unmount and expanded `--help` |
 | TASK-013 | 2026-12-16 | Measure hardware snapshot stall before deciding on separate thread | Measured via `ffprobe` over 12 s with 2 forced `SIGUSR1` captures (`311` video packets, `25.9 fps` avg): max inter-frame gap was only `116.2 ms` (~3 frames). Closed as unnecessary (risk of concurrent vendor `libsnx_vc` calls outweighs a 116 ms gap capped at 1 per 5 s) |
 | TASK-007 | 2026-12-16 | Prebuilt MicroSD `.img.gz` builder for Windows/macOS/Linux (`scripts/build_sdcard_image.sh`, `make sdcard_image`) | `e9305e3` — Rootless 129 MiB MBR image (`p1` 64 MiB FAT32 `FANG_BOOT` + `p2` 64 MiB ext2 `FANG_ROOTFS` with `root:root` via `unshare -r`, ~4.0 MB `.img.gz`) + `--recovery` mode (~9.6 MB). Automated `tests/test_sdcard_image.sh` validates MBR, `fsck.vfat -n`, FAT32 LFN content, `e2fsck -fn`, `debugfs` permissions/symlinks, and clean Wi-Fi placeholder (`make test` 5/5) |
 | BUG-016 | 2026-12-12 | Display Video Timestamp (OSD Overlay) did not render on video (`font`/`template` empty, `gain=0x0`) | `f04a996`, `9a4b341` — Decoded SN98600 ISP OSD hardware format, embedded 3 TrueType 16×16 fonts in `src/fang_hwmon/osd_font.h`, added 1 Hz local-time + TZ clock in `fang-hwmon` and full UI controls in `www/cgi-bin/camera` |

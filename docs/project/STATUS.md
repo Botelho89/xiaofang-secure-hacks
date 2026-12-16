@@ -16,14 +16,15 @@ Make the project installable by other people with **factory-stock** cameras and 
 * Verified 4.5-day soak health on `192.168.10.110` (`up 4 days, 11:53`, load `0.16`, `0` zombies, `crash_log=none`, same `rtsp=1006` and `hwmon=21746` PIDs, only `72 KB` RAM delta, live local-time OSD `Sala  2026-12-16 18:24:56 BRT`).
 * **TASK-007 (closed, `e9305e3`):** built rootless MicroSD image generator [`scripts/build_sdcard_image.sh`](../../scripts/build_sdcard_image.sh) + `make sdcard_image` (and `--recovery` mode), [`tests/test_sdcard_image.sh`](../../tests/test_sdcard_image.sh) (`make test` **5/5**), and updated [`docs/user/INSTALL.md`](../user/INSTALL.md).
 * **TASK-013 (closed — measured):** `ffprobe` over 12 s with 2 forced hardware snapshots showed `25.9 fps` avg and max inter-frame gap of only `116.2 ms` (~3 frames); moving snapshots to a separate thread is unnecessary.
+* **TASK-001 (closed, `2556fe1`):** validated `prepare_sdcard.sh` on a real 8 GB MicroSD (`/dev/sdd`): `--recovery` (`FANG_RECOV`), normal install (`FANG_BOOT` 256M FAT32 + `FANG_ROOTFS` 7G ext2, `root:root` & exec bits verified via `udisksctl`), and LUKS+LVM host-disk guard (`BUG-008` blocked `/dev/sda` immediately). Added `udevadm settle` + pre-`mkfs` unmount and expanded `--help` in `prepare_sdcard.sh` and `scripts/build_sdcard_image.sh`.
 * **TASK-014 (progress) & TASK-010 (checked):** verified GStreamer `rtspsrc` (TCP + UDP, H.264 + PCMA) Digest auth + clean `TEARDOWN`; checked `/proc/buddyinfo` after 4.5 days uptime (`2`× 2 MB + `5`× 512 KB contiguous blocks free, healthy).
 * **Earlier session (2026-12-12):** closed **BUG-016 + OSD v2** (`f04a996`, `9a4b341`), **TASK-009** (`56dab75` `fang-hwmon`), **TASK-008** (`de3aec6` Snapshot API Token), **BUG-011 & ANL-006** (`9ddad45`), **BUG-015** (`36754c0`), and **TASK-012 / BUG-006 / TASK-006 / TASK-005** (`17d81ef`).
 
 ## Next steps (in order)
 
 1. **[TASK-014](BACKLOG.md#task-014):** test in-session RTSP auth with external clients (VLC, go2rtc, Home Assistant, Frigate).
-2. **[TASK-001](BACKLOG.md#task-001):** test `prepare_sdcard.sh` (or flashing the new `.img.gz`) on a spare MicroSD card.
-3. **[BUG-001](BACKLOG.md#bug-001) / [ANL-001](BACKLOG.md#anl-001):** validate on a factory-stock 3.0.3.56 camera.
+2. **[BUG-001](BACKLOG.md#bug-001) / [ANL-001](BACKLOG.md#anl-001):** validate on a factory-stock 3.0.3.56 camera.
+3. **[TASK-004](BACKLOG.md#task-004):** rotate default passwords (`ismart12`) on the dev unit when field testing is over.
 
 ## Blockers
 

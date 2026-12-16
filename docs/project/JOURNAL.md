@@ -235,3 +235,15 @@ Detailed write-ups live in the technical studies:
 * **Evidence:** `ffprobe` top-10 gaps `[116.2, 107.9, 92.0, 75.7, 60.1, ...] ms`; `gst-launch-1.0 -e rtspsrc` TCP (7.93 s) and UDP (5.95 s) clean EOS + `/tmp/rtsp.log`.
 * **Consequence:** Closed `TASK-013` as unnecessary (avoiding risky concurrent calls into proprietary `libsnx_vc.so`). Updated `TASK-014` with GStreamer verification.
 * **Refs:** `TASK-013`, `TASK-014`, `TASK-010`.
+
+---
+
+## 2026-12-16 — `prepare_sdcard.sh` validated on real 8 GB MicroSD & LUKS+LVM host-disk guard (`TASK-001`)
+
+* **Finding:** `prepare_sdcard.sh` passed full real-hardware validation on a spare 8 GB MicroSD card (`/dev/sdd` via USB `MassStorageClass` reader) across all three paths: `--recovery`, normal install, and host-disk protection against a LUKS + LVM root disk (`/dev/sda`).
+* **Evidence:**
+  * Host-disk guard (`sudo ./prepare_sdcard.sh /dev/sda`): traversed `sda -> sda3 (crypto_LUKS) -> dm_crypt-0 -> ubuntu--vg-ubuntu--lv (/)` and aborted immediately (`CRITICAL: '/dev/sda' holds this computer's '/' filesystem!`) before any confirmation prompt.
+  * `--recovery` mode: created single FAT32 partition `FANG_RECOV` on `/dev/sdd1`. (An initial attempt failed in `mkfs.vfat` due to a transient USB 3.0 reader reset logged in `dmesg` as `usb 6-1.1: reset SuperSpeed USB` / `device offline or changed`; adding `udevadm settle` + `unmount_target` before `mkfs` in `2556fe1` also guards against desktop automounters grabbing freshly-created partitions.)
+  * Normal install (`sudo ./prepare_sdcard.sh /dev/sdd`, skipping Wi-Fi): cleanly created MBR `sdd1` (`256M` FAT32 `FANG_BOOT`) + `sdd2` (`7G` ext2 `FANG_ROOTFS`). Post-mount inspection via `udisksctl` confirmed `ENABLE_CUSTOM_BOOT`, `ENABLE_TEST_BOOT`, `snx_autorun.sh`, and `wifi.txt.example` on `FANG_BOOT`, and `root:root` ownership + `0755` permissions on `pivot_boot.sh`, `etc/init.d/rcS`, `etc/scripts/*`, `usr/bin/fang-hwmon`, and `www/cgi-bin/snapshot.cgi` on `FANG_ROOTFS`.
+* **Consequence:** Closed `TASK-001` (P0). The only remaining P0 items (`BUG-001`, `ANL-001`) require a factory-stock 3.0.3.56 camera.
+* **Refs:** `TASK-001`, `BUG-008`, commit `2556fe1`.
