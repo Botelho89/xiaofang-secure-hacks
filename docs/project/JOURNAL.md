@@ -247,3 +247,17 @@ Detailed write-ups live in the technical studies:
   * Normal install (`sudo ./prepare_sdcard.sh /dev/sdd`, skipping Wi-Fi): cleanly created MBR `sdd1` (`256M` FAT32 `FANG_BOOT`) + `sdd2` (`7G` ext2 `FANG_ROOTFS`). Post-mount inspection via `udisksctl` confirmed `ENABLE_CUSTOM_BOOT`, `ENABLE_TEST_BOOT`, `snx_autorun.sh`, and `wifi.txt.example` on `FANG_BOOT`, and `root:root` ownership + `0755` permissions on `pivot_boot.sh`, `etc/init.d/rcS`, `etc/scripts/*`, `usr/bin/fang-hwmon`, and `www/cgi-bin/snapshot.cgi` on `FANG_ROOTFS`.
 * **Consequence:** Closed `TASK-001` (P0). The only remaining P0 items (`BUG-001`, `ANL-001`) require a factory-stock 3.0.3.56 camera.
 * **Refs:** `TASK-001`, `BUG-008`, commit `2556fe1`.
+
+---
+
+## 2026-12-16 — Hardware ISP Motion Detection (`/proc/isp/md/2`) in `fang-hwmon` + Web UI
+
+* **Finding:** The SN98600 ISP exposes a hardware 16×12 (192-block) motion detector at `/proc/isp/md/` with 3 independent channels (`0`, `1`, `2`) that runs continuously at **0% CPU even when no RTSP client is connected**. Crucially, `/proc/isp/md/<ch>/counts` does **not** apply `block-masks` — even when all 192 bits are masked (`0xffffffff × 6`), `counts` stays non-zero while `block-reports` drops to all zeroes (`0x0 × 6`).
+* **Evidence:**
+  * Live test on `192.168.10.110` channel `2` at `threshold=0x10`: `block-masks=0x0 × 6` gave `counts=0xe`, `block-reports=0x4000f000 0x80002000 0x6000c000 0xc000 0x0 0x4000000`; `block-masks=0xffffffff × 6` still gave `counts=0xe` while `block-reports` became `0x0 × 6`.
+  * `block-masks` polarity is `1 = ignored/masked`, `0 = monitored`.
+  * Integrated into `fang-hwmon` (`src/fang_hwmon/motion_math.h` + `main.c`, 38 KB stripped ARMv5 binary, `libc.so.0` only): reads `/etc/motion.conf` on startup and `SIGHUP`, computes active blocks via `__builtin_popcount(reports[i] & ~mask[i])`, suppresses false triggers for 6 s after IR-Cut day/night transitions, writes live JSON state to `/tmp/motion_state`, captures JPEGs non-blockingly via `SIGUSR1` to `/media/motion/YYYYMMDD_HHMMSS_bNN.jpg`, and prunes oldest files beyond `MD_MAX_SNAPSHOTS`.
+  * Added `/cgi-bin/motion` Web Console page (and `Motion` nav tab in `func.cgi`) with live 1 Hz 16×12 heatmap + interactive click/drag zone mask editor, sensitivity/min-blocks/cooldown/quota controls, CSRF + session auth + strict filename sanitization, snapshot gallery with lightbox & delete/clear, and RAM event log.
+  * Verified with host unit suite (`make test` **6/6** including `test_motion_math`) and live end-to-end HTTP test on `192.168.10.110` (`401` unauth, `404` traversal, live hardware trigger captured valid 110 KB SN98600 JPEG `20261216_193528_b10.jpg`, gallery serve + clear verified).
+* **Consequence:** Zero-CPU hardware motion detection with interactive zone masking and rotating MicroSD snapshot gallery is now live on the dev unit.
+* **Refs:** `src/fang_hwmon/motion_math.h`, `src/fang_hwmon/main.c`, `www/cgi-bin/motion`, `tests/test_motion_math.c`.

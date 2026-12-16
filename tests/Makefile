@@ -2,6 +2,8 @@
 # XiaoFang Secure Hacks - Unit Test Suite Makefile
 # ==============================================================================
 
+CC ?= gcc
+CFLAGS ?= -O2 -Wall -Wextra -std=gnu99
 CXX ?= g++
 CXXFLAGS ?= -O2 -Wall -Wextra -std=c++11
 
@@ -9,7 +11,8 @@ BUILD_DIR = build
 TEST_BINARIES = \
 	$(BUILD_DIR)/test_alaw \
 	$(BUILD_DIR)/test_dsp_filter \
-	$(BUILD_DIR)/test_h264_sps
+	$(BUILD_DIR)/test_h264_sps \
+	$(BUILD_DIR)/test_motion_math
 
 .PHONY: all run clean
 
@@ -46,6 +49,9 @@ $(BUILD_DIR)/test_dsp_filter: test_dsp_filter.cpp | $(BUILD_DIR)
 
 $(BUILD_DIR)/test_h264_sps: test_h264_sps.cpp | $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) $< -o $@
+
+$(BUILD_DIR)/test_motion_math: test_motion_math.c ../src/fang_hwmon/motion_math.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) $< -o $@
 
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)

@@ -14,9 +14,11 @@
  * ========================================================================== */
 
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,17 +30,28 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "motion_math.h"
 #include "osd_font.h"
 
 #define CONF_FILE       "/etc/camera.conf"
+#define MD_CONF_FILE    "/etc/motion.conf"
+#define MD_STATE_FILE   "/tmp/motion_state"
+#define MD_STATE_TMP    "/tmp/motion_state.tmp"
+#define MD_EVENTS_LOG   "/tmp/motion_events.log"
+#define MD_SNAP_DIR     "/media/motion"
+#define RTSP_PID_FILE   "/var/run/rtsp-server.pid"
+#define SNAP_PREVIEW    "/tmp/preview.jpg"
+#define SNAP_REQ_FILE   "/tmp/snapshot_req"
+#define SNAP_LOCK_DIR   "/tmp/snapshot.lock"
 #define MODE_FILE       "/var/run/wifi_mode"
 #define WIFI_LOG_FILE   "/tmp/wifi_switch.log"
 #define PID_FILE        "/var/run/fang-hwmon.pid"
 
-#define TICK_US         500000  /* 500 ms */
-#define BTN_HOLD_TICKS  6       /* 6 x 500ms = 3.0 s */
-#define IR_POLL_TICKS   4       /* 4 x 500ms = 2.0 s */
-#define IR_DEBOUNCE     2       /* 2 x 2.0s  = 4.0 s */
+#define TICK_US            500000  /* 500 ms */
+#define BTN_HOLD_TICKS     6       /* 6 x 500ms = 3.0 s */
+#define IR_POLL_TICKS      4       /* 4 x 500ms = 2.0 s */
+#define IR_DEBOUNCE        2       /* 2 x 2.0s  = 4.0 s */
+#define MD_IR_SUPPRESS_SEC 6       /* ignore IR-cut flash for 6s */
 
 enum ir_state {
 	IR_STATE_UNKNOWN = 0,
@@ -568,6 +581,391 @@ static void update_osd_clock(struct osd_runtime *rt)
 	write_proc_bytes("/proc/isp/osd/0/txt", line, strlen(line));
 }
 
+/* ============================================================================
+ * Hardware Motion Detection Engine (/proc/isp/md/2, 16x12 grid, 0% CPU)
+ * ========================================================================== */
+
+struct md_runtime {
+	int      enabled;
+	int      sensitivity;
+	int      threshold;
+	int      min_blocks;
+	int      cooldown;
+	int      save_snapshot;
+	int      max_snapshots;
+	uint32_t mask[MD_WORDS];
+	uint32_t last_reports[MD_WORDS];
+	int      last_active_blocks;
+	time_t   suppress_until;
+	time_t   last_trigger;
+	time_t   last_state_write;
+	unsigned int event_count;
+	char     last_event_file[40];
+	/* Non-blocking snapshot capture state machine */
+	int      snap_pending;
+	int      snap_own_lock;
+	time_t   snap_deadline;
+	time_t   snap_ts;
+	int      snap_blocks;
+};
+
+static int read_kv_file(const char *path, const char *key, char *out, size_t out_sz)
+{
+	FILE *f = fopen(path, "r");
+	if (!f) return -1;
+
+	size_t klen = strlen(key);
+	char line[256];
+	int found = -1;
+	while (fgets(line, sizeof(line), f)) {
+		if (strncmp(line, key, klen) == 0 && line[klen] == '=') {
+			char *val = line + klen + 1;
+			val[strcspn(val, "\r\n")] = '\0';
+			size_t len = strlen(val);
+			if (len >= 2 && ((val[0] == '"' && val[len - 1] == '"') ||
+			                 (val[0] == '\'' && val[len - 1] == '\''))) {
+				val[len - 1] = '\0';
+				val++;
+			}
+			snprintf(out, out_sz, "%.*s", (int)(out_sz - 1), val);
+			found = 0;
+		}
+	}
+	fclose(f);
+	return found;
+}
+
+static int read_md_conf_int(const char *key, int def_val, int min_val, int max_val)
+{
+	char buf[32];
+	if (read_kv_file(MD_CONF_FILE, key, buf, sizeof(buf)) != 0 || buf[0] == '\0') {
+		return def_val;
+	}
+	int v = atoi(buf);
+	if (v < min_val) v = min_val;
+	if (v > max_val) v = max_val;
+	return v;
+}
+
+static void write_md_state(const struct md_runtime *rt, time_t now)
+{
+	FILE *f = fopen(MD_STATE_TMP, "w");
+	if (!f) return;
+
+	int suppressed = (now < rt->suppress_until) ? 1 : 0;
+	fprintf(f,
+	        "{\"enabled\":%d,\"active_blocks\":%d,\"min_blocks\":%d,"
+	        "\"threshold\":%d,\"sensitivity\":%d,\"cooldown\":%d,"
+	        "\"suppressed\":%d,\"event_count\":%u,"
+	        "\"last_event_ts\":%ld,\"last_event_file\":\"%s\","
+	        "\"reports\":[%u,%u,%u,%u,%u,%u],"
+	        "\"mask\":[%u,%u,%u,%u,%u,%u]}\n",
+	        rt->enabled, rt->last_active_blocks, rt->min_blocks,
+	        rt->threshold, rt->sensitivity, rt->cooldown,
+	        suppressed, rt->event_count,
+	        (long)rt->last_trigger, rt->last_event_file,
+	        rt->last_reports[0], rt->last_reports[1], rt->last_reports[2],
+	        rt->last_reports[3], rt->last_reports[4], rt->last_reports[5],
+	        rt->mask[0], rt->mask[1], rt->mask[2],
+	        rt->mask[3], rt->mask[4], rt->mask[5]);
+	fclose(f);
+	rename(MD_STATE_TMP, MD_STATE_FILE);
+}
+
+static void apply_md_from_conf(struct md_runtime *rt)
+{
+	rt->enabled       = read_md_conf_int("MD_ENABLE", 0, 0, 1);
+	rt->sensitivity   = read_md_conf_int("MD_SENSITIVITY", 60, 1, 100);
+	rt->threshold     = md_sensitivity_to_threshold(rt->sensitivity);
+	rt->min_blocks    = read_md_conf_int("MD_MIN_BLOCKS", 4, 1, MD_GRID_BLOCKS);
+	rt->cooldown      = read_md_conf_int("MD_COOLDOWN", 15, 5, 300);
+	rt->save_snapshot = read_md_conf_int("MD_SAVE_SNAPSHOT", 1, 0, 1);
+	rt->max_snapshots = read_md_conf_int("MD_MAX_SNAPSHOTS", 50, 10, 500);
+
+	char mask_str[128];
+	memset(rt->mask, 0, sizeof(rt->mask));
+	if (read_kv_file(MD_CONF_FILE, "MD_MASK", mask_str, sizeof(mask_str)) == 0) {
+		md_parse_words(mask_str, rt->mask);
+	}
+
+	/* Ensure hardware MD engine is enabled and configure channel 2 */
+	write_sysfs("/proc/isp/md/enable", "0x1\n");
+
+	char thr_s[24];
+	snprintf(thr_s, sizeof(thr_s), "0x%x\n", rt->threshold);
+	write_sysfs("/proc/isp/md/2/threshold", thr_s);
+
+	char mask_out[128];
+	snprintf(mask_out, sizeof(mask_out),
+	         "0x%x 0x%x 0x%x 0x%x 0x%x 0x%x\n",
+	         rt->mask[0], rt->mask[1], rt->mask[2],
+	         rt->mask[3], rt->mask[4], rt->mask[5]);
+	write_sysfs("/proc/isp/md/2/block-masks", mask_out);
+
+	if (rt->enabled && rt->save_snapshot) {
+		mkdir(MD_SNAP_DIR, 0755);
+	}
+
+	/* Brief settle window after config change */
+	rt->suppress_until = time(NULL) + 2;
+	write_md_state(rt, time(NULL));
+
+	syslog(LOG_INFO,
+	       "Motion: %s (sens=%d thr=0x%x min_blocks=%d cooldown=%ds snap=%d max=%d)",
+	       rt->enabled ? "enabled" : "disabled",
+	       rt->sensitivity, rt->threshold, rt->min_blocks,
+	       rt->cooldown, rt->save_snapshot, rt->max_snapshots);
+}
+
+static int cmp_str_ptr(const void *a, const void *b)
+{
+	const char *sa = *(const char *const *)a;
+	const char *sb = *(const char *const *)b;
+	return strcmp(sa, sb);
+}
+
+static void md_prune_snapshots(int max_keep)
+{
+	DIR *d = opendir(MD_SNAP_DIR);
+	if (!d) return;
+
+	char **names = NULL;
+	size_t count = 0;
+	size_t cap = 0;
+
+	struct dirent *de;
+	while ((de = readdir(d)) != NULL) {
+		if (!md_is_valid_snap_name(de->d_name)) continue;
+		if (count == cap) {
+			size_t ncap = cap ? cap * 2 : 64;
+			char **tmp = realloc(names, ncap * sizeof(char *));
+			if (!tmp) break;
+			names = tmp;
+			cap = ncap;
+		}
+		names[count] = strdup(de->d_name);
+		if (names[count]) count++;
+	}
+	closedir(d);
+
+	if (count > (size_t)max_keep) {
+		qsort(names, count, sizeof(char *), cmp_str_ptr);
+		size_t to_delete = count - (size_t)max_keep;
+		for (size_t i = 0; i < to_delete; i++) {
+			char full[128];
+			snprintf(full, sizeof(full), "%s/%s", MD_SNAP_DIR, names[i]);
+			unlink(full);
+		}
+	}
+
+	for (size_t i = 0; i < count; i++) {
+		free(names[i]);
+	}
+	free(names);
+}
+
+static pid_t read_rtsp_pid(void)
+{
+	FILE *f = fopen(RTSP_PID_FILE, "r");
+	if (!f) return -1;
+	int pid = 0;
+	if (fscanf(f, "%d", &pid) != 1 || pid <= 1) {
+		fclose(f);
+		return -1;
+	}
+	fclose(f);
+	if (kill((pid_t)pid, 0) != 0) return -1;
+	return (pid_t)pid;
+}
+
+static void md_start_snapshot(struct md_runtime *rt, time_t now, int active_blocks)
+{
+	/* Clear stale snapshot lock (>10s) matching snapshot.cgi */
+	struct stat st;
+	if (stat(SNAP_LOCK_DIR, &st) == 0 && (now - st.st_mtime) > 10) {
+		rmdir(SNAP_LOCK_DIR);
+	}
+
+	rt->snap_own_lock = 0;
+	if (mkdir(SNAP_LOCK_DIR, 0700) == 0) {
+		rt->snap_own_lock = 1;
+		pid_t rpid = read_rtsp_pid();
+		if (rpid > 1) {
+			int fd = open(SNAP_REQ_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+			if (fd >= 0) close(fd);
+			kill(rpid, SIGUSR1);
+		} else {
+			rmdir(SNAP_LOCK_DIR);
+			rt->snap_own_lock = 0;
+			return;
+		}
+	}
+	/* If another client holds SNAP_LOCK_DIR, wait and share its fresh preview.jpg */
+	rt->snap_pending  = 1;
+	rt->snap_deadline = now + 3;
+	rt->snap_ts       = now;
+	rt->snap_blocks   = active_blocks;
+}
+
+static int copy_jpeg_atomic(const char *src, const char *dst)
+{
+	int in_fd = open(src, O_RDONLY);
+	if (in_fd < 0) return -1;
+
+	unsigned char buf[4096];
+	ssize_t n = read(in_fd, buf, sizeof(buf));
+	if (n < 64 || buf[0] != 0xff || buf[1] != 0xd8) {
+		close(in_fd);
+		return -1;
+	}
+
+	char tmp[160];
+	snprintf(tmp, sizeof(tmp), "%s.tmp", dst);
+	int out_fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	if (out_fd < 0) {
+		close(in_fd);
+		return -1;
+	}
+
+	int ok = 1;
+	while (n > 0) {
+		ssize_t off = 0;
+		while (off < n) {
+			ssize_t w = write(out_fd, buf + off, (size_t)(n - off));
+			if (w <= 0) {
+				ok = 0;
+				break;
+			}
+			off += w;
+		}
+		if (!ok) break;
+		n = read(in_fd, buf, sizeof(buf));
+	}
+	close(in_fd);
+	close(out_fd);
+
+	if (!ok) {
+		unlink(tmp);
+		return -1;
+	}
+	if (rename(tmp, dst) != 0) {
+		unlink(tmp);
+		return -1;
+	}
+	return 0;
+}
+
+static void md_log_event(time_t ts, int blocks, const char *filename)
+{
+	struct tm tm_buf;
+	char tstr[32] = "1970-01-01 00:00:00";
+	if (localtime_r(&ts, &tm_buf)) {
+		strftime(tstr, sizeof(tstr), "%Y-%m-%d %H:%M:%S", &tm_buf);
+	}
+	FILE *f = fopen(MD_EVENTS_LOG, "a");
+	if (f) {
+		fprintf(f, "%s|%d|%s\n", tstr, blocks, filename ? filename : "");
+		fclose(f);
+	}
+}
+
+static void md_finish_snapshot(struct md_runtime *rt, time_t now)
+{
+	if (!rt->snap_pending) return;
+
+	/* Still waiting for RTSP server to finish hardware MJPEG capture? */
+	if (access(SNAP_REQ_FILE, F_OK) == 0 && now < rt->snap_deadline) {
+		return;
+	}
+
+	if (rt->snap_own_lock) {
+		rmdir(SNAP_LOCK_DIR);
+		rt->snap_own_lock = 0;
+	}
+	rt->snap_pending = 0;
+
+	mkdir(MD_SNAP_DIR, 0755);
+
+	struct tm tm_buf;
+	char fname[40];
+	if (localtime_r(&rt->snap_ts, &tm_buf)) {
+		snprintf(fname, sizeof(fname), "%04d%02d%02d_%02d%02d%02d_b%02d.jpg",
+		         tm_buf.tm_year + 1900, tm_buf.tm_mon + 1, tm_buf.tm_mday,
+		         tm_buf.tm_hour, tm_buf.tm_min, tm_buf.tm_sec,
+		         rt->snap_blocks);
+	} else {
+		snprintf(fname, sizeof(fname), "19700101_000000_b%02d.jpg", rt->snap_blocks);
+	}
+
+	char dst[128];
+	snprintf(dst, sizeof(dst), "%s/%s", MD_SNAP_DIR, fname);
+	if (copy_jpeg_atomic(SNAP_PREVIEW, dst) == 0) {
+		snprintf(rt->last_event_file, sizeof(rt->last_event_file), "%s", fname);
+		md_prune_snapshots(rt->max_snapshots);
+		md_log_event(rt->snap_ts, rt->snap_blocks, fname);
+		write_md_state(rt, now);
+	} else {
+		syslog(LOG_WARNING, "Motion: failed to save snapshot %s", dst);
+	}
+}
+
+static void poll_motion(struct md_runtime *rt, int tick)
+{
+	time_t now = time(NULL);
+
+	if (rt->snap_pending) {
+		md_finish_snapshot(rt, now);
+	}
+
+	/* When disabled, sample once per second for live Web UI tuning preview */
+	if (!rt->enabled && (tick % 2) != 0) {
+		return;
+	}
+
+	char buf[128];
+	FILE *f = fopen("/proc/isp/md/2/block-reports", "r");
+	if (!f) return;
+	if (!fgets(buf, sizeof(buf), f)) {
+		fclose(f);
+		return;
+	}
+	fclose(f);
+
+	uint32_t reports[MD_WORDS];
+	if (md_parse_words(buf, reports) != 0) {
+		return;
+	}
+
+	int active = md_popcount_reports(reports, rt->mask);
+	int changed = (active != rt->last_active_blocks) ||
+	              (memcmp(reports, rt->last_reports, sizeof(reports)) != 0);
+	rt->last_active_blocks = active;
+	memcpy(rt->last_reports, reports, sizeof(reports));
+
+	int triggered = 0;
+	if (rt->enabled &&
+	    now >= rt->suppress_until &&
+	    active >= rt->min_blocks &&
+	    (rt->last_trigger == 0 || (now - rt->last_trigger) >= rt->cooldown)) {
+		triggered = 1;
+		rt->last_trigger = now;
+		rt->event_count++;
+		syslog(LOG_INFO, "Motion detected: %d blocks (min=%d, thr=0x%x)",
+		       active, rt->min_blocks, rt->threshold);
+
+		if (rt->save_snapshot && !rt->snap_pending) {
+			md_start_snapshot(rt, now, active);
+		} else if (!rt->save_snapshot) {
+			md_log_event(now, active, "");
+		}
+	}
+
+	if (triggered || changed || (now - rt->last_state_write) >= 2) {
+		rt->last_state_write = now;
+		write_md_state(rt, now);
+	}
+}
+
 int main(int argc, char **argv)
 {
 	int enable_ir = 1;
@@ -607,6 +1005,9 @@ int main(int argc, char **argv)
 	int ir_debounce = 0;
 	struct osd_runtime osd_rt;
 	apply_osd_from_conf(&osd_rt);
+	struct md_runtime md_rt;
+	memset(&md_rt, 0, sizeof(md_rt));
+	apply_md_from_conf(&md_rt);
 
 	/* Run initial IR check on tick 2 (1s after startup, matching legacy sleep 1) */
 	while (g_running) {
@@ -615,10 +1016,14 @@ int main(int argc, char **argv)
 			g_reload = 0;
 			do_reload = 1;
 			apply_osd_from_conf(&osd_rt);
+			apply_md_from_conf(&md_rt);
 		}
 
 		/* 0. Local-time OSD clock update (1x/sec, zero fork/exec) */
 		update_osd_clock(&osd_rt);
+
+		/* 0b. Hardware Motion Detection poll (channel 2, non-blocking) */
+		poll_motion(&md_rt, tick);
 
 		/* 1. SETUP button check (every 500ms) */
 		if (is_button_pressed()) {
@@ -643,12 +1048,14 @@ int main(int argc, char **argv)
 			if (strcmp(ir_mode, "day") == 0) {
 				if (ir_cur != IR_STATE_FORCE_DAY) {
 					apply_day_profile();
+					md_rt.suppress_until = time(NULL) + MD_IR_SUPPRESS_SEC;
 					ir_cur = IR_STATE_FORCE_DAY;
 				}
 				ir_debounce = 0;
 			} else if (strcmp(ir_mode, "night") == 0) {
 				if (ir_cur != IR_STATE_FORCE_NIGHT) {
 					apply_night_profile();
+					md_rt.suppress_until = time(NULL) + MD_IR_SUPPRESS_SEC;
 					ir_cur = IR_STATE_FORCE_NIGHT;
 				}
 				ir_debounce = 0;
@@ -664,6 +1071,7 @@ int main(int argc, char **argv)
 						ir_debounce = 0;
 						if (ir_cur == IR_STATE_DAY) apply_day_profile();
 						else apply_night_profile();
+						md_rt.suppress_until = time(NULL) + MD_IR_SUPPRESS_SEC;
 					} else if (ldr_state != ir_cur) {
 						if (ldr == ir_target_ldr) {
 							ir_debounce++;
@@ -672,6 +1080,7 @@ int main(int argc, char **argv)
 								ir_debounce = 0;
 								if (ir_cur == IR_STATE_DAY) apply_day_profile();
 								else apply_night_profile();
+								md_rt.suppress_until = time(NULL) + MD_IR_SUPPRESS_SEC;
 							}
 						} else {
 							ir_target_ldr = ldr;

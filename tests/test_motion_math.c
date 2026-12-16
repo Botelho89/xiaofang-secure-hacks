@@ -1,0 +1,75 @@
+#include <assert.h>
+#include <stdio.h>
+#include <stdint.h>
+
+#include "../src/fang_hwmon/motion_math.h"
+
+static void test_sensitivity_mapping(void)
+{
+	assert(md_sensitivity_to_threshold(1) == 0xa0);
+	assert(md_sensitivity_to_threshold(0) == 0xa0);
+	assert(md_sensitivity_to_threshold(-10) == 0xa0);
+	assert(md_sensitivity_to_threshold(100) == 0x10);
+	assert(md_sensitivity_to_threshold(150) == 0x10);
+
+	/* Monotonically non-increasing as sensitivity increases */
+	int prev = md_sensitivity_to_threshold(1);
+	for (int s = 2; s <= 100; s++) {
+		int cur = md_sensitivity_to_threshold(s);
+		assert(cur <= prev);
+		assert(cur >= MD_THRESH_MIN && cur <= MD_THRESH_MAX);
+		prev = cur;
+	}
+	printf("[PASS] test_sensitivity_mapping\n");
+}
+
+static void test_parse_and_popcount(void)
+{
+	uint32_t rep[MD_WORDS];
+	uint32_t mask[MD_WORDS] = {0, 0, 0, 0, 0, 0};
+
+	assert(md_parse_words("0x4000f000 0x80002000 0x6000c000 0xc000 0x0 0x4000000", rep) == 0);
+	assert(rep[0] == 0x4000f000u);
+	assert(rep[4] == 0x0u);
+	assert(rep[5] == 0x04000000u);
+
+	/* 5 + 2 + 4 + 2 + 0 + 1 = 14 active blocks */
+	assert(md_popcount_reports(rep, mask) == 14);
+
+	/* Masking out word 0 removes its 5 bits -> 9 remaining */
+	mask[0] = 0xffffffffu;
+	assert(md_popcount_reports(rep, mask) == 9);
+
+	/* Masking out everything -> 0 */
+	for (int i = 0; i < MD_WORDS; i++) mask[i] = 0xffffffffu;
+	assert(md_popcount_reports(rep, mask) == 0);
+
+	/* Invalid input fails cleanly and zeroes output */
+	assert(md_parse_words("0x1 0x2", rep) == -1);
+	assert(rep[0] == 0 && rep[1] == 0);
+	printf("[PASS] test_parse_and_popcount\n");
+}
+
+static void test_snap_name_validation(void)
+{
+	assert(md_is_valid_snap_name("20261216_193501_b04.jpg") == 1);
+	assert(md_is_valid_snap_name("20261216_193501_b192.jpg") == 1);
+	assert(md_is_valid_snap_name("20261216_193501_b5.jpg") == 1);
+	/* Reject traversal, wrong ext, malformed */
+	assert(md_is_valid_snap_name("../etc/passwd") == 0);
+	assert(md_is_valid_snap_name("20261216_193501_b04.png") == 0);
+	assert(md_is_valid_snap_name("20261216_193501_b04.jpg.tmp") == 0);
+	assert(md_is_valid_snap_name("20261216_193501_b1234.jpg") == 0);
+	assert(md_is_valid_snap_name("") == 0);
+	assert(md_is_valid_snap_name(NULL) == 0);
+	printf("[PASS] test_snap_name_validation\n");
+}
+
+int main(void)
+{
+	test_sensitivity_mapping();
+	test_parse_and_popcount();
+	test_snap_name_validation();
+	printf("All motion_math tests passed!\n");
+	return 0;
+}

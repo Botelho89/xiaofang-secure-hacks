@@ -244,10 +244,11 @@ render_header()
     HEADERS_SENT=1
   fi
 
-  local nav_status="" nav_camera="" nav_scripts="" nav_network="" nav_system="" nav_security=""
+  local nav_status="" nav_camera="" nav_motion="" nav_scripts="" nav_network="" nav_system="" nav_security=""
   case "$active_tab" in
     status)   nav_status="active" ;;
     camera)   nav_camera="active" ;;
+    motion)   nav_motion="active" ;;
     scripts)  nav_scripts="active" ;;
     network)  nav_network="active" ;;
     system)   nav_system="active" ;;
@@ -610,6 +611,7 @@ body.has-sticky { padding-bottom: 5rem; }
     <nav class="nav">
       <a href="/cgi-bin/status" class="${nav_status}">Dashboard</a>
       <a href="/cgi-bin/camera" class="${nav_camera}">Camera &amp; RTSP</a>
+      <a href="/cgi-bin/motion" class="${nav_motion}">Motion</a>
       <a href="/cgi-bin/scripts" class="${nav_scripts}">Services</a>
       <a href="/cgi-bin/network" class="${nav_network}">Wi-Fi Network</a>
       <a href="/cgi-bin/system" class="${nav_system}">System</a>

@@ -1,0 +1,550 @@
+#!/bin/sh
+. ./func.cgi
+
+MOTION_CONF="/etc/motion.conf"
+MOTION_STATE="/tmp/motion_state"
+MOTION_LOG="/tmp/motion_events.log"
+MOTION_DIR="/media/motion"
+
+is_valid_snap()
+{
+  case "$1" in
+    */*|*..*) return 1 ;;
+  esac
+  printf '%s\n' "$1" | grep -Eq '^[0-9]{8}_[0-9]{6}_b[0-9]{1,3}\.jpg$'
+}
+
+clamp_int()
+{
+  local v="$1" min="$2" max="$3" def="$4"
+  case "$v" in
+    ''|*[!0-9]*) echo "$def"; return ;;
+  esac
+  if [ "$v" -lt "$min" ]; then echo "$min"
+  elif [ "$v" -gt "$max" ]; then echo "$max"
+  else echo "$v"
+  fi
+}
+
+sanitize_mask()
+{
+  local raw="$1"
+  local count=0 out=""
+  for tok in $raw; do
+    case "$tok" in
+      0x[0-9a-fA-F]*|0X[0-9a-fA-F]*)
+        local hex="${tok#??}"
+        local clean="$(printf '%s' "$hex" | tr -cd '0-9a-fA-F' | cut -c1-8)"
+        [ -z "$clean" ] && clean="0"
+        out="${out:+$out }0x${clean}"
+        count=$((count + 1))
+        ;;
+      *)
+        echo "0x0 0x0 0x0 0x0 0x0 0x0"
+        return
+        ;;
+    esac
+  done
+  if [ "$count" -eq 6 ]; then
+    echo "$out"
+  else
+    echo "0x0 0x0 0x0 0x0 0x0 0x0"
+  fi
+}
+
+# Handle fast JSON status & snapshot image serving before HTML header
+if [ "$REQUEST_METHOD" = "GET" ] && [ -n "$QUERY_STRING" ]; then
+  parse_params
+  if [ "$F_action" = "status" ]; then
+    if ! check_session; then
+      echo "Status: 401 Unauthorized"
+      echo "Content-Type: application/json"
+      echo "Cache-Control: no-store"
+      echo ""
+      echo '{"error":"unauthorized"}'
+      exit 0
+    fi
+    echo "Content-Type: application/json"
+    echo "Cache-Control: no-store"
+    echo ""
+    if [ -s "$MOTION_STATE" ]; then
+      cat "$MOTION_STATE"
+    else
+      echo '{"enabled":0,"active_blocks":0,"min_blocks":4,"threshold":74,"sensitivity":60,"cooldown":15,"suppressed":0,"event_count":0,"last_event_ts":0,"last_event_file":"","reports":[0,0,0,0,0,0],"mask":[0,0,0,0,0,0]}'
+    fi
+    exit 0
+  elif [ "$F_action" = "img" ]; then
+    if ! check_session; then
+      echo "Status: 401 Unauthorized"
+      echo "Content-Type: text/plain"
+      echo "Cache-Control: no-store"
+      echo ""
+      echo "Authentication required."
+      exit 0
+    fi
+    if is_valid_snap "$F_file" && [ -f "$MOTION_DIR/$F_file" ]; then
+      echo "Content-Type: image/jpeg"
+      echo "Cache-Control: private, max-age=3600"
+      echo ""
+      cat "$MOTION_DIR/$F_file"
+    else
+      echo "Status: 404 Not Found"
+      echo "Content-Type: text/plain"
+      echo ""
+      echo "Snapshot not found."
+    fi
+    exit 0
+  fi
+fi
+
+require_auth
+
+MSG_OK=""
+MSG_ERR=""
+
+save_motion_conf()
+{
+  local tmp="${MOTION_CONF}.tmp.$$"
+  umask 077
+  cat << EOF > "$tmp"
+MD_ENABLE="${MD_ENABLE:-0}"
+MD_SENSITIVITY="${MD_SENSITIVITY:-60}"
+MD_MIN_BLOCKS="${MD_MIN_BLOCKS:-4}"
+MD_COOLDOWN="${MD_COOLDOWN:-15}"
+MD_SAVE_SNAPSHOT="${MD_SAVE_SNAPSHOT:-1}"
+MD_MAX_SNAPSHOTS="${MD_MAX_SNAPSHOTS:-50}"
+MD_MASK="${MD_MASK:-0x0 0x0 0x0 0x0 0x0 0x0}"
+EOF
+  chmod 600 "$tmp"
+  mv -f "$tmp" "$MOTION_CONF"
+  sync
+}
+
+reload_hwmon()
+{
+  if [ -f /var/run/fang-hwmon.pid ]; then
+    local hpid="$(cat /var/run/fang-hwmon.pid 2>/dev/null)"
+    [ -n "$hpid" ] && kill -HUP "$hpid" 2>/dev/null
+  fi
+}
+
+# Load current config with defaults
+MD_ENABLE="0"
+MD_SENSITIVITY="60"
+MD_MIN_BLOCKS="4"
+MD_COOLDOWN="15"
+MD_SAVE_SNAPSHOT="1"
+MD_MAX_SNAPSHOTS="50"
+MD_MASK="0x0 0x0 0x0 0x0 0x0 0x0"
+[ -f "$MOTION_CONF" ] && . "$MOTION_CONF"
+
+if [ "$REQUEST_METHOD" = "POST" ]; then
+  parse_params
+  if ! verify_csrf; then
+    MSG_ERR="Invalid or expired security token (CSRF). Please reload and try again."
+  else
+    case "$F_action" in
+      save)
+        [ "$F_md_enable" = "1" ] && MD_ENABLE="1" || MD_ENABLE="0"
+        [ "$F_md_save_snapshot" = "1" ] && MD_SAVE_SNAPSHOT="1" || MD_SAVE_SNAPSHOT="0"
+        MD_SENSITIVITY="$(clamp_int "$F_md_sensitivity" 1 100 60)"
+        MD_MIN_BLOCKS="$(clamp_int "$F_md_min_blocks" 1 192 4)"
+        MD_COOLDOWN="$(clamp_int "$F_md_cooldown" 5 300 15)"
+        MD_MAX_SNAPSHOTS="$(clamp_int "$F_md_max_snapshots" 10 500 50)"
+        MD_MASK="$(sanitize_mask "$F_md_mask")"
+        save_motion_conf
+        reload_hwmon
+        MSG_OK="Motion detection settings saved and applied live to hardware ISP."
+        ;;
+      delete)
+        if is_valid_snap "$F_file" && [ -f "$MOTION_DIR/$F_file" ]; then
+          rm -f "$MOTION_DIR/$F_file"
+          MSG_OK="Deleted snapshot ${F_file}."
+        else
+          MSG_ERR="Invalid snapshot filename."
+        fi
+        ;;
+      clear)
+        if [ -d "$MOTION_DIR" ]; then
+          rm -f "$MOTION_DIR"/*.jpg 2>/dev/null
+        fi
+        : > "$MOTION_LOG" 2>/dev/null
+        MSG_OK="Cleared all saved motion snapshots and event history."
+        ;;
+    esac
+  fi
+fi
+
+# Count saved snapshots & disk usage
+SNAP_COUNT=0
+SNAP_LIST=""
+if [ -d "$MOTION_DIR" ]; then
+  SNAP_LIST="$(ls -1r "$MOTION_DIR" 2>/dev/null | grep -E '^[0-9]{8}_[0-9]{6}_b[0-9]{1,3}\.jpg$')"
+  if [ -n "$SNAP_LIST" ]; then
+    SNAP_COUNT="$(printf '%s\n' "$SNAP_LIST" | wc -l | awk '{print $1}')"
+  fi
+fi
+SNAP_SIZE="$(du -sh "$MOTION_DIR" 2>/dev/null | awk '{print $1}')"
+[ -z "$SNAP_SIZE" ] && SNAP_SIZE="0"
+
+CHK_EN=""; [ "$MD_ENABLE" = "1" ] && CHK_EN="checked"
+CHK_SNAP=""; [ "$MD_SAVE_SNAPSHOT" = "1" ] && CHK_SNAP="checked"
+
+render_header "Motion Detection" "motion"
+cat << EOF
+<style>
+.md-wrap { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #0b1329; border-radius: 8px; overflow: hidden; user-select: none; -webkit-user-select: none; border: 1px solid var(--border); }
+.md-wrap img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; display: block; pointer-events: none; }
+.md-grid { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(16, 1fr); grid-template-rows: repeat(12, 1fr); cursor: crosshair; }
+.md-cell { border: 1px solid rgba(148, 163, 184, 0.18); transition: background 0.12s; }
+.md-cell:hover { border-color: rgba(56, 189, 248, 0.8); }
+.md-cell.masked { background: repeating-linear-gradient(45deg, rgba(239, 68, 68, 0.42), rgba(239, 68, 68, 0.42) 4px, rgba(15, 23, 42, 0.35) 4px, rgba(15, 23, 42, 0.35) 8px); }
+.md-cell.hot { background: rgba(34, 197, 94, 0.48); box-shadow: inset 0 0 0 1px rgba(34, 197, 94, 0.9); }
+.md-cell.hot.alarm { background: rgba(245, 158, 11, 0.58); box-shadow: inset 0 0 0 1px rgba(245, 158, 11, 0.95); }
+.md-legend { display: flex; gap: 1rem; flex-wrap: wrap; font-size: 0.78rem; color: var(--text-muted); margin-top: 0.55rem; align-items: center; }
+.md-swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -2px; margin-right: 4px; border: 1px solid var(--border); }
+.md-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 0.85rem; }
+.md-card { background: var(--bg-card-alt); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; }
+.md-card img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; display: block; cursor: pointer; background: #020617; }
+.md-card-meta { padding: 0.55rem 0.65rem; display: flex; justify-content: space-between; align-items: center; gap: 0.4rem; font-size: 0.76rem; }
+.md-lightbox { position: fixed; inset: 0; background: rgba(2, 6, 23, 0.92); z-index: 500; display: none; align-items: center; justify-content: center; padding: 1.5rem; }
+.md-lightbox.open { display: flex; }
+.md-lightbox img { max-width: 96vw; max-height: 88vh; border-radius: 8px; border: 1px solid var(--border); }
+.md-lightbox-cap { position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%); background: rgba(15,23,42,0.9); padding: 0.4rem 0.9rem; border-radius: 999px; font-size: 0.82rem; color: var(--text); border: 1px solid var(--border); }
+</style>
+<main class="container">
+EOF
+
+if [ -n "$MSG_OK" ]; then
+  echo "<div class='alert alert-success'><strong>Success:</strong> $(html_escape "$MSG_OK")</div>"
+fi
+if [ -n "$MSG_ERR" ]; then
+  echo "<div class='alert alert-danger'><strong>Error:</strong> $(html_escape "$MSG_ERR")</div>"
+fi
+
+cat << EOF
+  <div class="grid grid-4" style="margin-bottom: 1.25rem;">
+    <div class="card" style="margin-bottom:0; padding:0.9rem 1.1rem;">
+      <div class="kpi-label">Hardware MD Status</div>
+      <div class="kpi-val" id="kpi-state">$( [ "$MD_ENABLE" = "1" ] && echo '<span class="badge badge-success">Armed</span>' || echo '<span class="badge badge-warn">Disarmed</span>' )</div>
+      <div class="cell-sub">SN98600 ISP ch2 (0% CPU)</div>
+    </div>
+    <div class="card" style="margin-bottom:0; padding:0.9rem 1.1rem;">
+      <div class="kpi-label">Live Active Blocks</div>
+      <div class="kpi-val"><span id="kpi-blocks">0</span> <span style="font-size:0.82rem;color:var(--text-muted);">/ 192 (min ${MD_MIN_BLOCKS})</span></div>
+      <div class="cell-sub" id="kpi-suppressed">Polling live...</div>
+    </div>
+    <div class="card" style="margin-bottom:0; padding:0.9rem 1.1rem;">
+      <div class="kpi-label">Saved Snapshots</div>
+      <div class="kpi-val">${SNAP_COUNT} <span style="font-size:0.82rem;color:var(--text-muted);">/ ${MD_MAX_SNAPSHOTS} max</span></div>
+      <div class="cell-sub">${SNAP_SIZE} on MicroSD (/media/motion)</div>
+    </div>
+    <div class="card" style="margin-bottom:0; padding:0.9rem 1.1rem;">
+      <div class="kpi-label">Last Motion Event</div>
+      <div class="kpi-val" id="kpi-last" style="font-size:0.95rem;">&mdash;</div>
+      <div class="cell-sub" id="kpi-events">0 events since boot</div>
+    </div>
+  </div>
+
+  <div class="dash-top">
+    <div class="card" style="margin-bottom:0;">
+      <div class="card-header">
+        <div class="card-title">Interactive 16&times;12 Detection Zones &amp; Live Heatmap</div>
+        <div class="header-actions">
+          <button type="button" class="btn btn-sm" id="btn-refresh">Refresh Image</button>
+          <button type="button" class="btn btn-sm" id="btn-live">Pause Live</button>
+        </div>
+      </div>
+      <div class="md-wrap" id="md-wrap">
+        <img id="md-img" src="/cgi-bin/snapshot.cgi" alt="Camera view">
+        <div class="md-grid" id="md-grid"></div>
+      </div>
+      <div class="btn-row" style="margin-top:0.75rem;">
+        <button type="button" class="btn btn-sm" id="btn-all-on">Monitor All</button>
+        <button type="button" class="btn btn-sm" id="btn-all-off">Ignore All</button>
+        <button type="button" class="btn btn-sm" id="btn-invert">Invert</button>
+        <span class="hint" id="mask-summary" style="margin-left:auto;">192 / 192 blocks monitored</span>
+      </div>
+      <div class="md-legend">
+        <span><i class="md-swatch" style="background:transparent;"></i>Monitored</span>
+        <span><i class="md-swatch" style="background:rgba(239,68,68,0.55);"></i>Ignored (click/drag to mask)</span>
+        <span><i class="md-swatch" style="background:rgba(34,197,94,0.6);"></i>Live activity</span>
+        <span><i class="md-swatch" style="background:rgba(245,158,11,0.7);"></i>Triggering (&ge; min blocks)</span>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:0;">
+      <div class="card-header">
+        <div class="card-title">Detection Settings</div>
+      </div>
+      <form method="post" action="/cgi-bin/motion" id="md-form">
+        <input type="hidden" name="csrf" value="${CSRF_TOKEN}">
+        <input type="hidden" name="action" value="save">
+        <input type="hidden" name="md_mask" id="md_mask_input" value="$(html_escape "$MD_MASK")">
+
+        <div class="form-group">
+          <label style="display:flex;align-items:center;gap:0.55rem;cursor:pointer;">
+            <input type="checkbox" name="md_enable" value="1" ${CHK_EN} style="width:auto;">
+            <span><strong>Enable Motion Detection</strong></span>
+          </label>
+          <div class="hint">Uses hardware ISP channel 2; works even when no RTSP client is connected. Automatically pauses for 6 s during IR-Cut transitions.</div>
+        </div>
+
+        <div class="form-group">
+          <label for="md_sensitivity">Sensitivity: <strong id="sens-val">${MD_SENSITIVITY}</strong> / 100 <span class="hint" id="sens-thr"></span></label>
+          <input type="range" id="md_sensitivity" name="md_sensitivity" min="1" max="100" value="${MD_SENSITIVITY}" style="width:100%;">
+          <div class="hint">Higher = more sensitive (lower hardware threshold). Start around 55&ndash;70.</div>
+        </div>
+
+        <div class="grid grid-2">
+          <div class="form-group">
+            <label for="md_min_blocks">Min Active Blocks (1&ndash;192)</label>
+            <input type="number" id="md_min_blocks" name="md_min_blocks" min="1" max="192" value="${MD_MIN_BLOCKS}">
+            <div class="hint">Blocks needed to trigger.</div>
+          </div>
+          <div class="form-group">
+            <label for="md_cooldown">Cooldown (5&ndash;300 s)</label>
+            <input type="number" id="md_cooldown" name="md_cooldown" min="5" max="300" value="${MD_COOLDOWN}">
+            <div class="hint">Min gap between events.</div>
+          </div>
+        </div>
+
+        <div class="form-group" style="margin-top:0.4rem;">
+          <label style="display:flex;align-items:center;gap:0.55rem;cursor:pointer;">
+            <input type="checkbox" name="md_save_snapshot" value="1" ${CHK_SNAP} style="width:auto;">
+            <span>Save JPEG snapshots to MicroSD</span>
+          </label>
+        </div>
+
+        <div class="form-group">
+          <label for="md_max_snapshots">Max Saved Snapshots (10&ndash;500)</label>
+          <input type="number" id="md_max_snapshots" name="md_max_snapshots" min="10" max="500" value="${MD_MAX_SNAPSHOTS}">
+          <div class="hint">Oldest snapshots are pruned automatically (~100 KB each).</div>
+        </div>
+
+        <div class="btn-row" style="margin-top:0.85rem;">
+          <button type="submit" class="btn btn-primary">Save &amp; Apply</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <div class="card-title">Captured Motion Snapshots (${SNAP_COUNT})</div>
+      <div class="header-actions">
+        <a href="/cgi-bin/motion" class="btn btn-sm">Reload Gallery</a>
+EOF
+
+if [ "$SNAP_COUNT" -gt 0 ]; then
+  cat << EOF
+        <form method="post" action="/cgi-bin/motion" style="margin:0;" onsubmit="return confirm('Delete all ${SNAP_COUNT} motion snapshots?');">
+          <input type="hidden" name="csrf" value="${CSRF_TOKEN}">
+          <input type="hidden" name="action" value="clear">
+          <button type="submit" class="btn btn-sm btn-danger">Clear All</button>
+        </form>
+EOF
+fi
+
+cat << EOF
+      </div>
+    </div>
+EOF
+
+if [ "$SNAP_COUNT" -eq 0 ]; then
+  echo "<p class='hint'>No motion snapshots captured yet. Enable Motion Detection above and move in front of the camera to test.</p>"
+else
+  echo "<div class='md-gallery'>"
+  shown=0
+  for fname in $SNAP_LIST; do
+    shown=$((shown + 1))
+    [ "$shown" -gt 60 ] && break
+    # Format YYYYMMDD_HHMMSS_bNN.jpg -> YYYY-MM-DD HH:MM:SS (NN blocks)
+    dpart="${fname%%_*}"
+    rest="${fname#*_}"
+    tpart="${rest%%_*}"
+    bpart="${fname##*_b}"
+    bpart="${bpart%.jpg}"
+    pretty="$(printf '%s-%s-%s %s:%s:%s' \
+      "$(echo "$dpart" | cut -c1-4)" "$(echo "$dpart" | cut -c5-6)" "$(echo "$dpart" | cut -c7-8)" \
+      "$(echo "$tpart" | cut -c1-2)" "$(echo "$tpart" | cut -c3-4)" "$(echo "$tpart" | cut -c5-6)")"
+    esc_f="$(html_escape "$fname")"
+    cat << EOF
+      <div class="md-card">
+        <img loading="lazy" src="/cgi-bin/motion?action=img&amp;file=${esc_f}" alt="${esc_f}" onclick="openLightbox(this.src, '${pretty} (${bpart} blocks)')">
+        <div class="md-card-meta">
+          <div>
+            <div style="font-weight:600;color:var(--text);">${pretty}</div>
+            <div class="hint">${bpart} active blocks</div>
+          </div>
+          <form method="post" action="/cgi-bin/motion" style="margin:0;">
+            <input type="hidden" name="csrf" value="${CSRF_TOKEN}">
+            <input type="hidden" name="action" value="delete">
+            <input type="hidden" name="file" value="${esc_f}">
+            <button type="submit" class="btn btn-sm btn-danger" title="Delete">&times;</button>
+          </form>
+        </div>
+      </div>
+EOF
+  done
+  echo "</div>"
+  if [ "$SNAP_COUNT" -gt 60 ]; then
+    echo "<p class='hint' style='margin-top:0.75rem;'>Showing newest 60 of ${SNAP_COUNT} saved snapshots.</p>"
+  fi
+fi
+
+cat << EOF
+  </div>
+
+  <div class="card">
+    <details>
+      <summary>Recent Motion Event Log (RAM)</summary>
+      <pre class="codebox wrap">$( if [ -s "$MOTION_LOG" ]; then html_escape "$(tail -n 30 "$MOTION_LOG")"; else echo "No events recorded since boot."; fi )</pre>
+    </details>
+  </div>
+</main>
+
+<div class="md-lightbox" id="md-lightbox" onclick="this.classList.remove('open')">
+  <img id="md-lb-img" src="" alt="Motion snapshot">
+  <div class="md-lightbox-cap" id="md-lb-cap"></div>
+</div>
+
+<script>
+(function() {
+  var grid = document.getElementById('md-grid');
+  var maskInput = document.getElementById('md_mask_input');
+  var maskSummary = document.getElementById('mask-summary');
+  var sensEl = document.getElementById('md_sensitivity');
+  var sensVal = document.getElementById('sens-val');
+  var sensThr = document.getElementById('sens-thr');
+  var minBlocksEl = document.getElementById('md_min_blocks');
+  var cells = [];
+  var maskWords = [0, 0, 0, 0, 0, 0];
+  var dragging = false;
+  var dragVal = 1;
+  var livePaused = false;
+
+  function parseMaskStr(str) {
+    var parts = (str || '').trim().split(/\s+/);
+    for (var i = 0; i < 6; i++) {
+      var v = parseInt(parts[i] || '0', 16);
+      maskWords[i] = isNaN(v) ? 0 : (v >>> 0);
+    }
+  }
+
+  function syncMaskInput() {
+    var out = [];
+    var maskedCount = 0;
+    for (var i = 0; i < 6; i++) {
+      var w = maskWords[i] >>> 0;
+      out.push('0x' + w.toString(16));
+      for (var b = 0; b < 32; b++) {
+        if ((w >>> b) & 1) maskedCount++;
+      }
+    }
+    maskInput.value = out.join(' ');
+    maskSummary.textContent = (192 - maskedCount) + ' / 192 blocks monitored';
+  }
+
+  function setCellMask(idx, val) {
+    var w = idx >> 5;
+    var b = idx & 31;
+    if (val) maskWords[w] = (maskWords[w] | (1 << b)) >>> 0;
+    else maskWords[w] = (maskWords[w] & ~(1 << b)) >>> 0;
+    cells[idx].classList.toggle('masked', !!val);
+  }
+
+  function getCellMask(idx) {
+    return (maskWords[idx >> 5] >>> (idx & 31)) & 1;
+  }
+
+  parseMaskStr(maskInput.value);
+  for (var i = 0; i < 192; i++) {
+    (function(idx) {
+      var el = document.createElement('div');
+      el.className = 'md-cell' + (getCellMask(idx) ? ' masked' : '');
+      el.addEventListener('mousedown', function(e) {
+        e.preventDefault();
+        dragging = true;
+        dragVal = getCellMask(idx) ? 0 : 1;
+        setCellMask(idx, dragVal);
+        syncMaskInput();
+      });
+      el.addEventListener('mouseenter', function() {
+        if (dragging) {
+          setCellMask(idx, dragVal);
+          syncMaskInput();
+        }
+      });
+      grid.appendChild(el);
+      cells.push(el);
+    })(i);
+  }
+  window.addEventListener('mouseup', function() { dragging = false; });
+  syncMaskInput();
+
+  document.getElementById('btn-all-on').addEventListener('click', function() {
+    for (var i = 0; i < 192; i++) setCellMask(i, 0);
+    syncMaskInput();
+  });
+  document.getElementById('btn-all-off').addEventListener('click', function() {
+    for (var i = 0; i < 192; i++) setCellMask(i, 1);
+    syncMaskInput();
+  });
+  document.getElementById('btn-invert').addEventListener('click', function() {
+    for (var i = 0; i < 192; i++) setCellMask(i, getCellMask(i) ? 0 : 1);
+    syncMaskInput();
+  });
+  document.getElementById('btn-refresh').addEventListener('click', function() {
+    document.getElementById('md-img').src = '/cgi-bin/snapshot.cgi?t=' + Date.now();
+  });
+  document.getElementById('btn-live').addEventListener('click', function() {
+    livePaused = !livePaused;
+    this.textContent = livePaused ? 'Resume Live' : 'Pause Live';
+  });
+
+  function updateSensHint() {
+    var s = parseInt(sensEl.value, 10) || 60;
+    var thr = Math.floor(160 - ((s - 1) * 144) / 99);
+    sensVal.textContent = s;
+    sensThr.textContent = '(hw thr 0x' + thr.toString(16) + ')';
+  }
+  sensEl.addEventListener('input', updateSensHint);
+  updateSensHint();
+
+  function pollStatus() {
+    if (livePaused) return;
+    fetch('/cgi-bin/motion?action=status', { cache: 'no-store' })
+      .then(function(r) { return r.ok ? r.json() : null; })
+      .then(function(d) {
+        if (!d || !d.reports) return;
+        document.getElementById('kpi-blocks').textContent = d.active_blocks;
+        var sup = document.getElementById('kpi-suppressed');
+        sup.textContent = d.suppressed ? 'Paused (IR-Cut / config settle)' : ('HW thr 0x' + (d.threshold || 0).toString(16) + ' • live 1 Hz');
+        document.getElementById('kpi-events').textContent = (d.event_count || 0) + ' events since boot';
+        if (d.last_event_ts && d.last_event_ts > 0) {
+          document.getElementById('kpi-last').textContent = new Date(d.last_event_ts * 1000).toLocaleString();
+        }
+        var minB = parseInt(minBlocksEl.value, 10) || d.min_blocks || 4;
+        var alarm = d.active_blocks >= minB;
+        for (var i = 0; i < 192; i++) {
+          var hot = ((d.reports[i >> 5] >>> (i & 31)) & 1) && !getCellMask(i);
+          cells[i].classList.toggle('hot', !!hot);
+          cells[i].classList.toggle('alarm', !!(hot && alarm));
+        }
+      })
+      .catch(function() {});
+  }
+  pollStatus();
+  setInterval(pollStatus, 1000);
+
+  window.openLightbox = function(src, cap) {
+    document.getElementById('md-lb-img').src = src;
+    document.getElementById('md-lb-cap').textContent = cap;
+    document.getElementById('md-lightbox').classList.add('open');
+  };
+})();
+</script>
+</body>
+</html>
+EOF

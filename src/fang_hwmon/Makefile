@@ -16,7 +16,7 @@ CFLAGS ?= -O2 -Wall -Wextra -std=gnu99
 
 all: $(TARGET)
 
-$(TARGET): main.c osd_font.h | $(BUILD_DIR)
+$(TARGET): main.c osd_font.h motion_math.h | $(BUILD_DIR)
 	@INC_FLAG=""; \
 	if [ -f "$(SYSROOT_TYPESIZES)" ]; then \
 		mkdir -p "$(COMPAT_INC)/bits"; \
