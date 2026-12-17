@@ -283,6 +283,7 @@ cat << EOF
         <button type="button" class="btn btn-sm" id="btn-all-on">Monitor All</button>
         <button type="button" class="btn btn-sm" id="btn-all-off">Ignore All</button>
         <button type="button" class="btn btn-sm" id="btn-invert">Invert</button>
+        <button type="button" class="btn btn-primary btn-sm" id="btn-save-zones">Save Zones &amp; Settings</button>
         <span class="hint" id="mask-summary" style="margin-left:auto;">192 / 192 blocks monitored</span>
       </div>
       <div class="md-legend">
@@ -343,7 +344,7 @@ cat << EOF
         </div>
 
         <div class="btn-row" style="margin-top:0.85rem;">
-          <button type="submit" class="btn btn-primary">Save &amp; Apply</button>
+          <button type="submit" class="btn btn-primary">Save Zones &amp; Settings</button>
         </div>
       </form>
     </div>
@@ -489,6 +490,10 @@ cat << EOF
   form.addEventListener('input', markDirty);
   form.addEventListener('change', markDirty);
   document.getElementById('sticky-save').addEventListener('click', function() {
+    isDirty = false;
+    form.submit();
+  });
+  document.getElementById('btn-save-zones').addEventListener('click', function() {
     isDirty = false;
     form.submit();
   });
