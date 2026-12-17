@@ -57,7 +57,7 @@ sanitize_mask()
 if [ "$REQUEST_METHOD" = "GET" ] && [ -n "$QUERY_STRING" ]; then
   parse_params
   if [ "$F_action" = "status" ]; then
-    if ! check_session; then
+    if ! check_session no_touch; then
       echo "Status: 401 Unauthorized"
       echo "Content-Type: application/json"
       echo "Cache-Control: no-store"

@@ -35,6 +35,7 @@ fi
 
 WEB_AUTH_FILE="/etc/fang_web.conf"
 SESSION_DIR="/var/run/fang_sessions"
+SESSION_IDLE_TTL=900
 mkdir -p "$SESSION_DIR" 2>/dev/null
 chmod 700 "$SESSION_DIR" 2>/dev/null
 
@@ -152,10 +153,24 @@ check_session()
   local sfile="$SESSION_DIR/sess_$sid"
   [ ! -f "$sfile" ] && return 1
 
+  # Enforce idle timeout (default 15 min) using session file mtime
+  local now="$(date +%s)"
+  local last_act="$(date -r "$sfile" +%s 2>/dev/null || echo 0)"
+  if [ "$last_act" -le 0 ] || [ $((now - last_act)) -gt "$SESSION_IDLE_TTL" ]; then
+    rm -f "$sfile" 2>/dev/null
+    return 1
+  fi
+
   . "$sfile" 2>/dev/null
   if [ "$SESS_IP" != "$REMOTE_ADDR" ]; then
     return 1
   fi
+
+  # Refresh idle timer on interactive requests (skip for background polling)
+  if [ "$1" != "no_touch" ]; then
+    touch "$sfile" 2>/dev/null
+  fi
+
   AUTH_OK=1
   CURRENT_SID="$sid"
   CSRF_TOKEN="$SESS_CSRF"

@@ -5,7 +5,7 @@
 # WITHOUT INTERRUPTING OR DROPPING ACTIVE RTSP STREAMING CLIENTS
 # ==============================================================================
 . ./func.cgi
-if ! check_session && ! check_snapshot_token; then
+if ! check_session no_touch && ! check_snapshot_token; then
   echo "Status: 401 Unauthorized"
   echo "Content-Type: text/plain"
   echo "Cache-Control: no-store"
