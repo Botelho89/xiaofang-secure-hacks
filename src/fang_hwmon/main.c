@@ -39,6 +39,8 @@
 #define MD_STATE_TMP    "/tmp/motion_state.tmp"
 #define MD_EVENTS_LOG   "/tmp/motion_events.log"
 #define MD_SNAP_DIR     "/media/motion"
+#define MD_SNAP_IDX     "/media/motion/events.idx"
+#define MD_SNAP_IDX_TMP "/media/motion/events.idx.tmp"
 #define RTSP_PID_FILE   "/var/run/rtsp-server.pid"
 #define SNAP_PREVIEW    "/tmp/preview.jpg"
 #define SNAP_REQ_FILE   "/tmp/snapshot_req"
@@ -607,6 +609,8 @@ struct md_runtime {
 	time_t   snap_deadline;
 	time_t   snap_ts;
 	int      snap_blocks;
+	uint32_t snap_reports[MD_WORDS];
+	uint32_t snap_mask[MD_WORDS];
 };
 
 static int read_kv_file(const char *path, const char *key, char *out, size_t out_sz)
@@ -756,6 +760,31 @@ static void md_prune_snapshots(int max_keep)
 			snprintf(full, sizeof(full), "%s/%s", MD_SNAP_DIR, names[i]);
 			unlink(full);
 		}
+		/* Compact events.idx so deleted snapshots don't accumulate */
+		FILE *in = fopen(MD_SNAP_IDX, "r");
+		if (in) {
+			FILE *out = fopen(MD_SNAP_IDX_TMP, "w");
+			if (out) {
+				char line[256];
+				while (fgets(line, sizeof(line), in)) {
+					char *sep = strchr(line, '|');
+					if (!sep) continue;
+					size_t flen = (size_t)(sep - line);
+					if (flen == 0 || flen >= 40) continue;
+					char fn[40];
+					memcpy(fn, line, flen);
+					fn[flen] = '\0';
+					char full[128];
+					snprintf(full, sizeof(full), "%s/%s", MD_SNAP_DIR, fn);
+					if (access(full, F_OK) == 0) {
+						fputs(line, out);
+					}
+				}
+				fclose(out);
+				rename(MD_SNAP_IDX_TMP, MD_SNAP_IDX);
+			}
+			fclose(in);
+		}
 	}
 
 	for (size_t i = 0; i < count; i++) {
@@ -805,6 +834,10 @@ static void md_start_snapshot(struct md_runtime *rt, time_t now, int active_bloc
 	rt->snap_deadline = now + 3;
 	rt->snap_ts       = now;
 	rt->snap_blocks   = active_blocks;
+	for (int i = 0; i < MD_WORDS; i++) {
+		rt->snap_reports[i] = rt->last_reports[i] & ~rt->mask[i];
+		rt->snap_mask[i]    = rt->mask[i];
+	}
 }
 
 static int copy_jpeg_atomic(const char *src, const char *dst)
@@ -869,6 +902,19 @@ static void md_log_event(time_t ts, int blocks, const char *filename)
 	}
 }
 
+static void md_record_snap_idx(const char *fname,
+                               const uint32_t reports[MD_WORDS],
+                               const uint32_t mask[MD_WORDS])
+{
+	FILE *f = fopen(MD_SNAP_IDX, "a");
+	if (!f) return;
+	fprintf(f, "%s|%x %x %x %x %x %x|%x %x %x %x %x %x\n",
+	        fname,
+	        reports[0], reports[1], reports[2], reports[3], reports[4], reports[5],
+	        mask[0], mask[1], mask[2], mask[3], mask[4], mask[5]);
+	fclose(f);
+}
+
 static void md_finish_snapshot(struct md_runtime *rt, time_t now)
 {
 	if (!rt->snap_pending) return;
@@ -901,6 +947,7 @@ static void md_finish_snapshot(struct md_runtime *rt, time_t now)
 	snprintf(dst, sizeof(dst), "%s/%s", MD_SNAP_DIR, fname);
 	if (copy_jpeg_atomic(SNAP_PREVIEW, dst) == 0) {
 		snprintf(rt->last_event_file, sizeof(rt->last_event_file), "%s", fname);
+		md_record_snap_idx(fname, rt->snap_reports, rt->snap_mask);
 		md_prune_snapshots(rt->max_snapshots);
 		md_log_event(rt->snap_ts, rt->snap_blocks, fname);
 		write_md_state(rt, now);

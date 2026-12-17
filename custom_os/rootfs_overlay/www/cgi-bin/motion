@@ -5,6 +5,7 @@ MOTION_CONF="/etc/motion.conf"
 MOTION_STATE="/tmp/motion_state"
 MOTION_LOG="/tmp/motion_events.log"
 MOTION_DIR="/media/motion"
+MOTION_IDX="/media/motion/events.idx"
 
 is_valid_snap()
 {
@@ -101,6 +102,22 @@ require_auth
 
 MSG_OK=""
 MSG_ERR=""
+if [ "$REQUEST_METHOD" = "GET" ] && [ -n "$QUERY_STRING" ]; then
+  case "$F_msg" in
+    saved)   MSG_OK="Motion detection settings and zones saved and applied live to hardware ISP." ;;
+    deleted) MSG_OK="Snapshot deleted." ;;
+    cleared) MSG_OK="Cleared all saved motion snapshots and event history." ;;
+  esac
+fi
+
+redirect_motion()
+{
+  echo "Status: 303 See Other"
+  echo "Location: /cgi-bin/motion?msg=$1"
+  echo "Cache-Control: no-store"
+  echo ""
+  exit 0
+}
 
 save_motion_conf()
 {
@@ -154,22 +171,22 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         MD_MASK="$(sanitize_mask "$F_md_mask")"
         save_motion_conf
         reload_hwmon
-        MSG_OK="Motion detection settings saved and applied live to hardware ISP."
+        redirect_motion "saved"
         ;;
       delete)
         if is_valid_snap "$F_file" && [ -f "$MOTION_DIR/$F_file" ]; then
           rm -f "$MOTION_DIR/$F_file"
-          MSG_OK="Deleted snapshot ${F_file}."
+          redirect_motion "deleted"
         else
           MSG_ERR="Invalid snapshot filename."
         fi
         ;;
       clear)
         if [ -d "$MOTION_DIR" ]; then
-          rm -f "$MOTION_DIR"/*.jpg 2>/dev/null
+          rm -f "$MOTION_DIR"/*.jpg "$MOTION_IDX" 2>/dev/null
         fi
         : > "$MOTION_LOG" 2>/dev/null
-        MSG_OK="Cleared all saved motion snapshots and event history."
+        redirect_motion "cleared"
         ;;
     esac
   fi
@@ -207,10 +224,13 @@ cat << EOF
 .md-card { background: var(--bg-card-alt); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; }
 .md-card img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; display: block; cursor: pointer; background: #020617; }
 .md-card-meta { padding: 0.55rem 0.65rem; display: flex; justify-content: space-between; align-items: center; gap: 0.4rem; font-size: 0.76rem; }
-.md-lightbox { position: fixed; inset: 0; background: rgba(2, 6, 23, 0.92); z-index: 500; display: none; align-items: center; justify-content: center; padding: 1.5rem; }
+.md-lightbox { position: fixed; inset: 0; background: rgba(2, 6, 23, 0.92); z-index: 500; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 0.75rem; padding: 1.25rem; }
 .md-lightbox.open { display: flex; }
-.md-lightbox img { max-width: 96vw; max-height: 88vh; border-radius: 8px; border: 1px solid var(--border); }
-.md-lightbox-cap { position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%); background: rgba(15,23,42,0.9); padding: 0.4rem 0.9rem; border-radius: 999px; font-size: 0.82rem; color: var(--text); border: 1px solid var(--border); }
+.md-lb-stage { position: relative; max-width: 94vw; max-height: 82vh; aspect-ratio: 16 / 9; width: min(94vw, calc(82vh * 16 / 9)); background: #020617; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); }
+.md-lb-stage img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; display: block; }
+.md-lb-grid { pointer-events: none; }
+.md-lb-grid.hidden { display: none; }
+.md-lb-bar { display: flex; align-items: center; gap: 0.65rem; flex-wrap: wrap; justify-content: center; background: rgba(15,23,42,0.95); padding: 0.45rem 0.9rem; border-radius: 999px; font-size: 0.82rem; color: var(--text); border: 1px solid var(--border); }
 </style>
 <main class="container">
 EOF
@@ -369,13 +389,23 @@ else
       "$(echo "$dpart" | cut -c1-4)" "$(echo "$dpart" | cut -c5-6)" "$(echo "$dpart" | cut -c7-8)" \
       "$(echo "$tpart" | cut -c1-2)" "$(echo "$tpart" | cut -c3-4)" "$(echo "$tpart" | cut -c5-6)")"
     esc_f="$(html_escape "$fname")"
+    rep_hex=""
+    mask_hex=""
+    if [ -f "$MOTION_IDX" ]; then
+      idx_line="$(grep -F "${fname}|" "$MOTION_IDX" 2>/dev/null | tail -n 1)"
+      if [ -n "$idx_line" ]; then
+        idx_rest="${idx_line#*|}"
+        rep_hex="${idx_rest%%|*}"
+        mask_hex="${idx_rest#*|}"
+      fi
+    fi
     cat << EOF
       <div class="md-card">
-        <img loading="lazy" src="/cgi-bin/motion?action=img&amp;file=${esc_f}" alt="${esc_f}" onclick="openLightbox(this.src, '${pretty} (${bpart} blocks)')">
+        <img loading="lazy" src="/cgi-bin/motion?action=img&amp;file=${esc_f}" alt="${esc_f}" data-cap="${pretty} (${bpart} blocks)" data-rep="${rep_hex}" data-mask="${mask_hex}" onclick="openLightbox(this)">
         <div class="md-card-meta">
           <div>
             <div style="font-weight:600;color:var(--text);">${pretty}</div>
-            <div class="hint">${bpart} active blocks</div>
+            <div class="hint">${bpart} active blocks$( [ -n "$rep_hex" ] && echo " &bull; map" )</div>
           </div>
           <form method="post" action="/cgi-bin/motion" style="margin:0;">
             <input type="hidden" name="csrf" value="${CSRF_TOKEN}">
@@ -404,14 +434,32 @@ cat << EOF
   </div>
 </main>
 
-<div class="md-lightbox" id="md-lightbox" onclick="this.classList.remove('open')">
-  <img id="md-lb-img" src="" alt="Motion snapshot">
-  <div class="md-lightbox-cap" id="md-lb-cap"></div>
+<div class="sticky-bar" id="sticky-bar">
+  <div class="sticky-inner">
+    <span><strong>Unsaved changes</strong> to detection zones or settings &mdash; click Save &amp; Apply before refreshing.</span>
+    <div class="btn-row">
+      <button type="button" class="btn btn-primary btn-sm" id="sticky-save">Save &amp; Apply</button>
+    </div>
+  </div>
+</div>
+
+<div class="md-lightbox" id="md-lightbox" onclick="if(event.target===this)closeLightbox()">
+  <div class="md-lb-stage">
+    <img id="md-lb-img" src="" alt="Motion snapshot">
+    <div class="md-grid md-lb-grid" id="md-lb-grid"></div>
+  </div>
+  <div class="md-lb-bar">
+    <span id="md-lb-cap"></span>
+    <button type="button" class="btn btn-sm" id="md-lb-toggle">Hide Trigger Blocks</button>
+    <button type="button" class="btn btn-sm" onclick="closeLightbox()">Close</button>
+  </div>
 </div>
 
 <script>
 (function() {
   var grid = document.getElementById('md-grid');
+  var form = document.getElementById('md-form');
+  var stickyBar = document.getElementById('sticky-bar');
   var maskInput = document.getElementById('md_mask_input');
   var maskSummary = document.getElementById('mask-summary');
   var sensEl = document.getElementById('md_sensitivity');
@@ -423,13 +471,36 @@ cat << EOF
   var dragging = false;
   var dragVal = 1;
   var livePaused = false;
+  var isDirty = false;
 
-  function parseMaskStr(str) {
+  function markDirty() {
+    if (isDirty) return;
+    isDirty = true;
+    stickyBar.classList.add('show');
+    document.body.classList.add('has-sticky');
+  }
+  window.addEventListener('beforeunload', function(e) {
+    if (isDirty) {
+      e.preventDefault();
+      e.returnValue = '';
+    }
+  });
+  form.addEventListener('submit', function() { isDirty = false; });
+  form.addEventListener('input', markDirty);
+  form.addEventListener('change', markDirty);
+  document.getElementById('sticky-save').addEventListener('click', function() {
+    isDirty = false;
+    form.submit();
+  });
+
+  function parseHexWords(str) {
+    var out = [0, 0, 0, 0, 0, 0];
     var parts = (str || '').trim().split(/\s+/);
     for (var i = 0; i < 6; i++) {
       var v = parseInt(parts[i] || '0', 16);
-      maskWords[i] = isNaN(v) ? 0 : (v >>> 0);
+      out[i] = isNaN(v) ? 0 : (v >>> 0);
     }
+    return out;
   }
 
   function syncMaskInput() {
@@ -458,7 +529,7 @@ cat << EOF
     return (maskWords[idx >> 5] >>> (idx & 31)) & 1;
   }
 
-  parseMaskStr(maskInput.value);
+  maskWords = parseHexWords(maskInput.value);
   for (var i = 0; i < 192; i++) {
     (function(idx) {
       var el = document.createElement('div');
@@ -469,11 +540,13 @@ cat << EOF
         dragVal = getCellMask(idx) ? 0 : 1;
         setCellMask(idx, dragVal);
         syncMaskInput();
+        markDirty();
       });
       el.addEventListener('mouseenter', function() {
         if (dragging) {
           setCellMask(idx, dragVal);
           syncMaskInput();
+          markDirty();
         }
       });
       grid.appendChild(el);
@@ -486,14 +559,17 @@ cat << EOF
   document.getElementById('btn-all-on').addEventListener('click', function() {
     for (var i = 0; i < 192; i++) setCellMask(i, 0);
     syncMaskInput();
+    markDirty();
   });
   document.getElementById('btn-all-off').addEventListener('click', function() {
     for (var i = 0; i < 192; i++) setCellMask(i, 1);
     syncMaskInput();
+    markDirty();
   });
   document.getElementById('btn-invert').addEventListener('click', function() {
     for (var i = 0; i < 192; i++) setCellMask(i, getCellMask(i) ? 0 : 1);
     syncMaskInput();
+    markDirty();
   });
   document.getElementById('btn-refresh').addEventListener('click', function() {
     document.getElementById('md-img').src = '/cgi-bin/snapshot.cgi?t=' + Date.now();
@@ -538,11 +614,47 @@ cat << EOF
   pollStatus();
   setInterval(pollStatus, 1000);
 
-  window.openLightbox = function(src, cap) {
-    document.getElementById('md-lb-img').src = src;
-    document.getElementById('md-lb-cap').textContent = cap;
-    document.getElementById('md-lightbox').classList.add('open');
+  /* Lightbox with 16x12 trigger-block overlay */
+  var lb = document.getElementById('md-lightbox');
+  var lbGrid = document.getElementById('md-lb-grid');
+  var lbToggle = document.getElementById('md-lb-toggle');
+  var lbCells = [];
+  for (var j = 0; j < 192; j++) {
+    var cel = document.createElement('div');
+    cel.className = 'md-cell';
+    lbGrid.appendChild(cel);
+    lbCells.push(cel);
+  }
+  lbToggle.addEventListener('click', function() {
+    var hidden = lbGrid.classList.toggle('hidden');
+    this.textContent = hidden ? 'Show Trigger Blocks' : 'Hide Trigger Blocks';
+  });
+  window.openLightbox = function(imgEl) {
+    document.getElementById('md-lb-img').src = imgEl.src;
+    document.getElementById('md-lb-cap').textContent = imgEl.getAttribute('data-cap') || '';
+    var repStr = (imgEl.getAttribute('data-rep') || '').trim();
+    var maskStr = (imgEl.getAttribute('data-mask') || '').trim();
+    if (repStr) {
+      var repW = parseHexWords(repStr);
+      var maskW = parseHexWords(maskStr);
+      for (var k = 0; k < 192; k++) {
+        var isM = (maskW[k >> 5] >>> (k & 31)) & 1;
+        var isR = ((repW[k >> 5] >>> (k & 31)) & 1) && !isM;
+        lbCells[k].className = 'md-cell' + (isM ? ' masked' : '') + (isR ? ' hot alarm' : '');
+      }
+      lbGrid.classList.remove('hidden');
+      lbToggle.style.display = '';
+      lbToggle.textContent = 'Hide Trigger Blocks';
+    } else {
+      lbGrid.classList.add('hidden');
+      lbToggle.style.display = 'none';
+    }
+    lb.classList.add('open');
   };
+  window.closeLightbox = function() { lb.classList.remove('open'); };
+  window.addEventListener('keydown', function(e) {
+    if (e.key === 'Escape' && lb.classList.contains('open')) closeLightbox();
+  });
 })();
 </script>
 </body>
