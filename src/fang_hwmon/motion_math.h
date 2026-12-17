@@ -14,6 +14,14 @@
 #define MD_THRESH_MIN 0x10 /* 16: highest sensitivity (100) */
 #define MD_THRESH_MAX 0xa0 /* 160: lowest sensitivity (1)   */
 
+#define PRESENCE_MAX_DEVS  6
+#define PRESENCE_LABEL_LEN 24
+
+struct presence_dev_cfg {
+	uint8_t mac[6];
+	char    label[PRESENCE_LABEL_LEN];
+};
+
 /* Map user-friendly sensitivity (1..100) to SN98600 ISP MD threshold (0xa0..0x10).
  * Higher sensitivity => lower hardware threshold. */
 static inline int md_sensitivity_to_threshold(int sens)
@@ -78,6 +86,97 @@ static inline int md_is_valid_snap_name(const char *name)
 	}
 	if (digits < 1 || digits > 3) return 0;
 	return strcmp(name + i, ".jpg") == 0;
+}
+
+/* Parse "aa:bb:cc:dd:ee:ff" (case-insensitive) into 6 bytes.
+ * Rejects malformed strings, all-zero (00:..:00), and broadcast (ff:..:ff). */
+static inline int md_parse_mac(const char *s, uint8_t out[6])
+{
+	if (!s || strlen(s) != 17) return -1;
+	unsigned int b[6];
+	for (int i = 0; i < 6; i++) {
+		char c1 = s[i * 3];
+		char c2 = s[i * 3 + 1];
+		int v1 = (c1 >= '0' && c1 <= '9') ? (c1 - '0') :
+		         (c1 >= 'a' && c1 <= 'f') ? (c1 - 'a' + 10) :
+		         (c1 >= 'A' && c1 <= 'F') ? (c1 - 'A' + 10) : -1;
+		int v2 = (c2 >= '0' && c2 <= '9') ? (c2 - '0') :
+		         (c2 >= 'a' && c2 <= 'f') ? (c2 - 'a' + 10) :
+		         (c2 >= 'A' && c2 <= 'F') ? (c2 - 'A' + 10) : -1;
+		if (v1 < 0 || v2 < 0) return -1;
+		if (i < 5 && s[i * 3 + 2] != ':') return -1;
+		b[i] = (unsigned int)((v1 << 4) | v2);
+	}
+	int all_zero = 1, all_ff = 1;
+	for (int i = 0; i < 6; i++) {
+		out[i] = (uint8_t)b[i];
+		if (out[i] != 0x00) all_zero = 0;
+		if (out[i] != 0xff) all_ff = 0;
+	}
+	if (all_zero || all_ff) return -1;
+	return 0;
+}
+
+static inline void md_format_mac(const uint8_t mac[6], char out[18])
+{
+	snprintf(out, 18, "%02x:%02x:%02x:%02x:%02x:%02x",
+	         mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+}
+
+/* Parse comma-separated "aa:bb:cc:dd:ee:ff=Label" entries into devs[].
+ * Deduplicates by MAC and sanitizes labels to [A-Za-z0-9 _-]. */
+static inline int md_parse_devices(const char *spec,
+                                   struct presence_dev_cfg *devs,
+                                   int max_devs)
+{
+	if (!spec || !devs || max_devs <= 0) return 0;
+	int count = 0;
+	const char *p = spec;
+	while (*p && count < max_devs) {
+		while (*p == ' ' || *p == ',' || *p == '\t') p++;
+		if (!*p) break;
+		const char *end = p;
+		while (*end && *end != ',') end++;
+
+		const char *eq = p;
+		while (eq < end && *eq != '=') eq++;
+
+		size_t mlen = (size_t)(eq - p);
+		if (mlen == 17) {
+			char mac_s[18];
+			memcpy(mac_s, p, 17);
+			mac_s[17] = '\0';
+			uint8_t mac[6];
+			if (md_parse_mac(mac_s, mac) == 0) {
+				int dup = 0;
+				for (int i = 0; i < count; i++) {
+					if (memcmp(devs[i].mac, mac, 6) == 0) { dup = 1; break; }
+				}
+				if (!dup) {
+					memcpy(devs[count].mac, mac, 6);
+					size_t li = 0;
+					if (eq < end && *eq == '=') {
+						for (const char *q = eq + 1; q < end && li + 1 < PRESENCE_LABEL_LEN; q++) {
+							char c = *q;
+							if ((c >= '0' && c <= '9') ||
+							    (c >= 'A' && c <= 'Z') ||
+							    (c >= 'a' && c <= 'z') ||
+							    c == ' ' || c == '-' || c == '_') {
+								devs[count].label[li++] = c;
+							}
+						}
+					}
+					devs[count].label[li] = '\0';
+					if (li == 0) {
+						snprintf(devs[count].label, PRESENCE_LABEL_LEN, "Device %d", count + 1);
+					}
+					count++;
+				}
+			}
+		}
+		p = (*end == ',') ? (end + 1) : end;
+	}
+	return count;
 }
 
 #endif /* FANG_HWMON_MOTION_MATH_H */

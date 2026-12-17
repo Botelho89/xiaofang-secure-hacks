@@ -261,3 +261,16 @@ Detailed write-ups live in the technical studies:
   * Verified with host unit suite (`make test` **6/6** including `test_motion_math`) and live end-to-end HTTP test on `192.168.10.110` (`401` unauth, `404` traversal, live hardware trigger captured valid 110 KB SN98600 JPEG `20261216_193528_b10.jpg`, gallery serve + clear verified).
 * **Consequence:** Zero-CPU hardware motion detection with interactive zone masking and rotating MicroSD snapshot gallery is now live on the dev unit.
 * **Refs:** `src/fang_hwmon/motion_math.h`, `src/fang_hwmon/main.c`, `www/cgi-bin/motion`, `tests/test_motion_math.c`.
+
+---
+
+## 2026-12-17 — Auto-Presence by Phone MAC (`fang-hwmon`), 15-min Web Idle Timeout & Gallery Speedup
+
+* **Finding:** Raw `AF_PACKET` (`SOCK_RAW`, `ETH_P_ARP`) sockets work directly on Linux 2.6.35 `wlan0`, enabling zero-fork LAN presence detection and 1.59 s `/24` device discovery inside `fang-hwmon` without spawning `arping`. Separately, shell-loop HTML generation for 50 gallery items took `20.36 s` (~550 forks on ARM9); a single-pass `awk` + JS pagination reduced it to `1.56 s` (13× faster).
+* **Evidence:**
+  * `GET /cgi-bin/motion?action=scan_lan` discovered 5 LAN devices in `1.59 s` (`401` when unauthenticated).
+  * `make test` **6/6 PASSED** (added `test_mac_and_devices` in `tests/test_motion_math.c`).
+  * Full 7-tier `make hil_test` **53/53 (100.0%)** in `174.11 s`.
+  * MicroSD wear audit on `192.168.10.110`: `21.5 MB` total writes over `21h 37m` (`~7.3 GB/year`, nearly all from motion snapshots; OS runtime logs/sessions/preview live in `tmpfs` RAM).
+* **Consequence:** Motion detection can now auto-disarm when trusted Android phones are on home Wi-Fi (with optional Privacy Mode to stop RTSP) and auto-arm when everyone leaves.
+* **Refs:** `src/fang_hwmon/main.c`, `src/fang_hwmon/motion_math.h`, `www/cgi-bin/motion`, `www/cgi-bin/func.cgi`.

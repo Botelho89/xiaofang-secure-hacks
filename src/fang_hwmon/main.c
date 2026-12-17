@@ -14,15 +14,22 @@
  * ========================================================================== */
 
 #define _GNU_SOURCE
+#include <arpa/inet.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/if_ether.h>
+#include <linux/if_packet.h>
+#include <net/if.h>
+#include <netinet/in.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <syslog.h>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/types.h>
@@ -613,6 +620,290 @@ struct md_runtime {
 	uint32_t snap_mask[MD_WORDS];
 };
 
+/* ============================================================================
+ * Auto-Presence Engine (Home / Away by Phone MAC via raw ARP + mDNS wake)
+ * ========================================================================== */
+
+#define PRES_IFACE          "wlan0"
+#define PRES_PROBE_INTERVAL 30  /* seconds between direct ARP+mDNS probes */
+#define PRES_SWEEP_BATCH    32  /* IPs per 500ms tick during /24 discovery */
+
+enum pres_state {
+	PRES_UNKNOWN = 0,
+	PRES_HOME,
+	PRES_AWAY
+};
+
+struct presence_dev {
+	uint8_t  mac[6];
+	char     label[PRESENCE_LABEL_LEN];
+	uint32_t last_ip;    /* network byte order */
+	time_t   last_seen;
+};
+
+struct presence_runtime {
+	int                  enable;
+	int                  timeout_min;
+	int                  privacy_mode;
+	int                  num_devs;
+	struct presence_dev  devs[PRESENCE_MAX_DEVS];
+	enum pres_state      state;
+	int                  rtsp_stopped_by_privacy;
+	int                  arp_fd;
+	int                  udp_fd;
+	int                  ifindex;
+	uint8_t              local_mac[6];
+	uint32_t             local_ip;
+	uint32_t             local_mask;
+	time_t               start_time;
+	time_t               last_probe;
+	int                  sweep_host; /* 0 = idle, 1..254 = active sweep */
+};
+
+struct __attribute__((packed)) arp_eth_pkt {
+	uint8_t  eth_dst[6];
+	uint8_t  eth_src[6];
+	uint16_t eth_type;
+	uint16_t htype;
+	uint16_t ptype;
+	uint8_t  hlen;
+	uint8_t  plen;
+	uint16_t oper;
+	uint8_t  sha[6];
+	uint32_t spa;
+	uint8_t  tha[6];
+	uint32_t tpa;
+};
+
+static int get_iface_info(const char *ifname, int *ifindex,
+                          uint8_t mac[6], uint32_t *ip, uint32_t *mask)
+{
+	int fd = socket(AF_INET, SOCK_DGRAM, 0);
+	if (fd < 0) return -1;
+
+	struct ifreq ifr;
+	memset(&ifr, 0, sizeof(ifr));
+	snprintf(ifr.ifr_name, sizeof(ifr.ifr_name), "%s", ifname);
+
+	if (ioctl(fd, SIOCGIFINDEX, &ifr) < 0) { close(fd); return -1; }
+	*ifindex = ifr.ifr_ifindex;
+
+	if (ioctl(fd, SIOCGIFHWADDR, &ifr) < 0) { close(fd); return -1; }
+	memcpy(mac, ifr.ifr_hwaddr.sa_data, 6);
+
+	if (ioctl(fd, SIOCGIFADDR, &ifr) < 0) { close(fd); return -1; }
+	*ip = ((struct sockaddr_in *)&ifr.ifr_addr)->sin_addr.s_addr;
+
+	if (ioctl(fd, SIOCGIFNETMASK, &ifr) < 0) { close(fd); return -1; }
+	*mask = ((struct sockaddr_in *)&ifr.ifr_netmask)->sin_addr.s_addr;
+
+	close(fd);
+	return 0;
+}
+
+static int open_arp_socket(int ifindex)
+{
+	int fd = socket(AF_PACKET, SOCK_RAW, htons(ETH_P_ARP));
+	if (fd < 0) return -1;
+
+	int flags = fcntl(fd, F_GETFL, 0);
+	if (flags >= 0) fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+
+	struct sockaddr_ll sll;
+	memset(&sll, 0, sizeof(sll));
+	sll.sll_family   = AF_PACKET;
+	sll.sll_protocol = htons(ETH_P_ARP);
+	sll.sll_ifindex  = ifindex;
+	if (bind(fd, (struct sockaddr *)&sll, sizeof(sll)) < 0) {
+		close(fd);
+		return -1;
+	}
+	return fd;
+}
+
+static void send_arp_request(int arp_fd, int ifindex,
+                             const uint8_t src_mac[6], uint32_t src_ip,
+                             uint32_t target_ip)
+{
+	if (arp_fd < 0 || target_ip == 0 || target_ip == src_ip) return;
+
+	struct arp_eth_pkt pkt;
+	memset(&pkt, 0, sizeof(pkt));
+	memset(pkt.eth_dst, 0xff, 6);
+	memcpy(pkt.eth_src, src_mac, 6);
+	pkt.eth_type = htons(ETH_P_ARP);
+	pkt.htype    = htons(1);
+	pkt.ptype    = htons(0x0800);
+	pkt.hlen     = 6;
+	pkt.plen     = 4;
+	pkt.oper     = htons(1); /* ARP Request */
+	memcpy(pkt.sha, src_mac, 6);
+	pkt.spa      = src_ip;
+	pkt.tpa      = target_ip;
+
+	struct sockaddr_ll sll;
+	memset(&sll, 0, sizeof(sll));
+	sll.sll_family  = AF_PACKET;
+	sll.sll_ifindex = ifindex;
+	sll.sll_halen   = 6;
+	memset(sll.sll_addr, 0xff, 6);
+
+	(void)sendto(arp_fd, &pkt, sizeof(pkt), 0,
+	             (struct sockaddr *)&sll, sizeof(sll));
+}
+
+/* Send a tiny unicast mDNS UDP packet (port 5353) to nudge Android Wi-Fi out of Doze */
+static void send_mdns_wake(int udp_fd, uint32_t target_ip)
+{
+	if (udp_fd < 0 || target_ip == 0) return;
+	static const uint8_t mdns_hdr[12] = { 0,0, 0,0, 0,0, 0,0, 0,0, 0,0 };
+	struct sockaddr_in dst;
+	memset(&dst, 0, sizeof(dst));
+	dst.sin_family      = AF_INET;
+	dst.sin_port        = htons(5353);
+	dst.sin_addr.s_addr = target_ip;
+	(void)sendto(udp_fd, mdns_hdr, sizeof(mdns_hdr), 0,
+	             (struct sockaddr *)&dst, sizeof(dst));
+}
+
+static void refresh_ips_from_proc_arp(struct presence_runtime *pr)
+{
+	FILE *f = fopen("/proc/net/arp", "r");
+	if (!f) return;
+	char line[256];
+	/* skip header */
+	if (!fgets(line, sizeof(line), f)) { fclose(f); return; }
+	while (fgets(line, sizeof(line), f)) {
+		char ip_s[32], hw_s[32], dev_s[32];
+		unsigned int hwtype = 0, flags = 0;
+		if (sscanf(line, "%31s 0x%x 0x%x %31s %*s %31s",
+		           ip_s, &hwtype, &flags, hw_s, dev_s) != 5) {
+			continue;
+		}
+		if (flags == 0) continue;
+		uint8_t mac[6];
+		if (md_parse_mac(hw_s, mac) != 0) continue;
+		struct in_addr ina;
+		if (inet_aton(ip_s, &ina) == 0) continue;
+		for (int i = 0; i < pr->num_devs; i++) {
+			if (memcmp(pr->devs[i].mac, mac, 6) == 0) {
+				pr->devs[i].last_ip = ina.s_addr;
+			}
+		}
+	}
+	fclose(f);
+}
+
+/* One-shot LAN scanner (`fang-hwmon --scan-lan`): sweeps /24 and prints JSON array. */
+static int run_lan_scan(void)
+{
+	int ifindex = 0;
+	uint8_t local_mac[6];
+	uint32_t local_ip = 0, local_mask = 0;
+	if (get_iface_info(PRES_IFACE, &ifindex, local_mac, &local_ip, &local_mask) != 0) {
+		printf("[]\n");
+		return 0;
+	}
+
+	int arp_fd = open_arp_socket(ifindex);
+	if (arp_fd < 0) {
+		printf("[]\n");
+		return 0;
+	}
+
+	struct { uint8_t mac[6]; uint32_t ip; } found[64];
+	int nfound = 0;
+
+	uint32_t net = ntohl(local_ip & local_mask);
+	for (int host = 1; host <= 254; host++) {
+		uint32_t tip = htonl(net | (uint32_t)host);
+		send_arp_request(arp_fd, ifindex, local_mac, local_ip, tip);
+		if ((host & 15) == 0) {
+			usleep(25000);
+		}
+	}
+
+	/* Collect ARP replies for 600ms */
+	for (int round = 0; round < 12; round++) {
+		struct arp_eth_pkt pkt;
+		while (recv(arp_fd, &pkt, sizeof(pkt), 0) >= (ssize_t)sizeof(pkt)) {
+			if (ntohs(pkt.eth_type) != ETH_P_ARP || ntohs(pkt.oper) != 2) continue;
+			if (memcmp(pkt.sha, local_mac, 6) == 0) continue;
+			int dup = 0;
+			for (int i = 0; i < nfound; i++) {
+				if (memcmp(found[i].mac, pkt.sha, 6) == 0) {
+					found[i].ip = pkt.spa;
+					dup = 1;
+					break;
+				}
+			}
+			if (!dup && nfound < 64) {
+				memcpy(found[nfound].mac, pkt.sha, 6);
+				found[nfound].ip = pkt.spa;
+				nfound++;
+			}
+		}
+		usleep(50000);
+	}
+	close(arp_fd);
+
+	/* Also include any valid entries already in /proc/net/arp */
+	FILE *f = fopen("/proc/net/arp", "r");
+	if (f) {
+		char line[256];
+		if (fgets(line, sizeof(line), f)) {
+			while (fgets(line, sizeof(line), f) && nfound < 64) {
+				char ip_s[32], hw_s[32], dev_s[32];
+				unsigned int hwtype = 0, flags = 0;
+				if (sscanf(line, "%31s 0x%x 0x%x %31s %*s %31s",
+				           ip_s, &hwtype, &flags, hw_s, dev_s) != 5) continue;
+				if (flags == 0) continue;
+				uint8_t mac[6];
+				struct in_addr ina;
+				if (md_parse_mac(hw_s, mac) != 0 || inet_aton(ip_s, &ina) == 0) continue;
+				int dup = 0;
+				for (int i = 0; i < nfound; i++) {
+					if (memcmp(found[i].mac, mac, 6) == 0) { dup = 1; break; }
+				}
+				if (!dup) {
+					memcpy(found[nfound].mac, mac, 6);
+					found[nfound].ip = ina.s_addr;
+					nfound++;
+				}
+			}
+		}
+		fclose(f);
+	}
+
+	printf("[");
+	for (int i = 0; i < nfound; i++) {
+		char mac_s[18], ip_s[INET_ADDRSTRLEN];
+		md_format_mac(found[i].mac, mac_s);
+		struct in_addr ina;
+		ina.s_addr = found[i].ip;
+		inet_ntop(AF_INET, &ina, ip_s, sizeof(ip_s));
+		printf("%s{\"ip\":\"%s\",\"mac\":\"%s\"}", i ? "," : "", ip_s, mac_s);
+	}
+	printf("]\n");
+	return 0;
+}
+
+static void presence_close_sockets(struct presence_runtime *pr)
+{
+	if (pr->arp_fd >= 0) { close(pr->arp_fd); pr->arp_fd = -1; }
+	if (pr->udp_fd >= 0) { close(pr->udp_fd); pr->udp_fd = -1; }
+}
+
+static int md_is_effectively_enabled(const struct md_runtime *rt,
+                                     const struct presence_runtime *pr)
+{
+	if (!rt->enabled) return 0;
+	if (pr && pr->enable && pr->num_devs > 0) {
+		return (pr->state == PRES_AWAY) ? 1 : 0;
+	}
+	return 1;
+}
+
 static int read_kv_file(const char *path, const char *key, char *out, size_t out_sz)
 {
 	FILE *f = fopen(path, "r");
@@ -651,32 +942,244 @@ static int read_md_conf_int(const char *key, int def_val, int min_val, int max_v
 	return v;
 }
 
-static void write_md_state(const struct md_runtime *rt, time_t now)
+static void write_md_state(const struct md_runtime *rt,
+                           const struct presence_runtime *pr,
+                           time_t now)
 {
 	FILE *f = fopen(MD_STATE_TMP, "w");
 	if (!f) return;
 
 	int suppressed = (now < rt->suppress_until) ? 1 : 0;
+	int eff_en = md_is_effectively_enabled(rt, pr);
+	const char *pstate = "off";
+	if (pr && pr->enable && pr->num_devs > 0) {
+		pstate = (pr->state == PRES_HOME) ? "home" :
+		         (pr->state == PRES_AWAY) ? "away" : "scanning";
+	}
+
 	fprintf(f,
-	        "{\"enabled\":%d,\"active_blocks\":%d,\"min_blocks\":%d,"
+	        "{\"enabled\":%d,\"effective_enabled\":%d,\"active_blocks\":%d,\"min_blocks\":%d,"
 	        "\"threshold\":%d,\"sensitivity\":%d,\"cooldown\":%d,"
 	        "\"suppressed\":%d,\"event_count\":%u,"
 	        "\"last_event_ts\":%ld,\"last_event_file\":\"%s\","
 	        "\"reports\":[%u,%u,%u,%u,%u,%u],"
-	        "\"mask\":[%u,%u,%u,%u,%u,%u]}\n",
-	        rt->enabled, rt->last_active_blocks, rt->min_blocks,
+	        "\"mask\":[%u,%u,%u,%u,%u,%u],"
+	        "\"presence\":{\"enable\":%d,\"state\":\"%s\",\"privacy\":%d,\"timeout\":%d,\"devices\":[",
+	        rt->enabled, eff_en, rt->last_active_blocks, rt->min_blocks,
 	        rt->threshold, rt->sensitivity, rt->cooldown,
 	        suppressed, rt->event_count,
 	        (long)rt->last_trigger, rt->last_event_file,
 	        rt->last_reports[0], rt->last_reports[1], rt->last_reports[2],
 	        rt->last_reports[3], rt->last_reports[4], rt->last_reports[5],
 	        rt->mask[0], rt->mask[1], rt->mask[2],
-	        rt->mask[3], rt->mask[4], rt->mask[5]);
+	        rt->mask[3], rt->mask[4], rt->mask[5],
+	        pr ? pr->enable : 0, pstate,
+	        pr ? pr->privacy_mode : 0, pr ? pr->timeout_min : 5);
+
+	if (pr) {
+		for (int i = 0; i < pr->num_devs; i++) {
+			char mac_s[18], ip_s[INET_ADDRSTRLEN] = "";
+			md_format_mac(pr->devs[i].mac, mac_s);
+			if (pr->devs[i].last_ip != 0) {
+				struct in_addr ina;
+				ina.s_addr = pr->devs[i].last_ip;
+				inet_ntop(AF_INET, &ina, ip_s, sizeof(ip_s));
+			}
+			long seen_ago = (pr->devs[i].last_seen > 0 && now >= pr->devs[i].last_seen)
+			                ? (long)(now - pr->devs[i].last_seen) : -1;
+			fprintf(f, "%s{\"mac\":\"%s\",\"label\":\"%s\",\"ip\":\"%s\",\"seen_ago\":%ld}",
+			        i ? "," : "", mac_s, pr->devs[i].label, ip_s, seen_ago);
+		}
+	}
+	fprintf(f, "]}}\n");
 	fclose(f);
 	rename(MD_STATE_TMP, MD_STATE_FILE);
 }
 
-static void apply_md_from_conf(struct md_runtime *rt)
+static void apply_presence_from_conf(struct presence_runtime *pr)
+{
+	int was_stopped = pr->rtsp_stopped_by_privacy;
+	struct presence_dev prev_devs[PRESENCE_MAX_DEVS];
+	int prev_num = pr->num_devs;
+	memcpy(prev_devs, pr->devs, sizeof(prev_devs));
+
+	presence_close_sockets(pr);
+
+	pr->enable       = read_md_conf_int("MD_PRESENCE_ENABLE", 0, 0, 1);
+	pr->timeout_min  = read_md_conf_int("MD_PRESENCE_TIMEOUT", 5, 2, 30);
+	pr->privacy_mode = read_md_conf_int("MD_PRESENCE_PRIVACY", 0, 0, 1);
+
+	char dev_spec[384] = "";
+	read_kv_file(MD_CONF_FILE, "MD_PRESENCE_DEVICES", dev_spec, sizeof(dev_spec));
+	struct presence_dev_cfg cfgs[PRESENCE_MAX_DEVS];
+	int n = md_parse_devices(dev_spec, cfgs, PRESENCE_MAX_DEVS);
+	pr->num_devs = n;
+	memset(pr->devs, 0, sizeof(pr->devs));
+	for (int i = 0; i < n; i++) {
+		memcpy(pr->devs[i].mac, cfgs[i].mac, 6);
+		snprintf(pr->devs[i].label, PRESENCE_LABEL_LEN, "%s", cfgs[i].label);
+		/* Preserve last_seen / last_ip across SIGHUP reload for unchanged MACs */
+		for (int j = 0; j < prev_num; j++) {
+			if (memcmp(prev_devs[j].mac, cfgs[i].mac, 6) == 0) {
+				pr->devs[i].last_ip   = prev_devs[j].last_ip;
+				pr->devs[i].last_seen = prev_devs[j].last_seen;
+				break;
+			}
+		}
+	}
+
+	pr->start_time = time(NULL);
+	pr->last_probe = 0;
+	pr->sweep_host = 0;
+
+	/* If presence/privacy was turned off while RTSP was stopped, restore RTSP! */
+	if (was_stopped && (!pr->enable || !pr->privacy_mode || pr->num_devs == 0)) {
+		char *cmd[] = { "/etc/scripts/20-rtsp-server", "start", NULL };
+		run_cmd(cmd, 0);
+		pr->rtsp_stopped_by_privacy = 0;
+	}
+
+	if (pr->enable && pr->num_devs > 0) {
+		if (get_iface_info(PRES_IFACE, &pr->ifindex, pr->local_mac,
+		                   &pr->local_ip, &pr->local_mask) == 0) {
+			pr->arp_fd = open_arp_socket(pr->ifindex);
+			pr->udp_fd = socket(AF_INET, SOCK_DGRAM, 0);
+			if (pr->udp_fd >= 0) {
+				int fl = fcntl(pr->udp_fd, F_GETFL, 0);
+				if (fl >= 0) fcntl(pr->udp_fd, F_SETFL, fl | O_NONBLOCK);
+			}
+		}
+		refresh_ips_from_proc_arp(pr);
+		/* Kick off immediate /24 discovery sweep on enable/reload */
+		pr->sweep_host = 1;
+		if (pr->state == PRES_UNKNOWN) pr->state = PRES_UNKNOWN;
+	} else {
+		pr->state = PRES_UNKNOWN;
+	}
+
+	syslog(LOG_INFO, "Presence: %s (%d devices, timeout=%dm, privacy=%d)",
+	       (pr->enable && pr->num_devs > 0) ? "enabled" : "disabled",
+	       pr->num_devs, pr->timeout_min, pr->privacy_mode);
+}
+
+static void poll_presence(struct presence_runtime *pr, struct md_runtime *md)
+{
+	if (!pr->enable || pr->num_devs <= 0) return;
+
+	time_t now = time(NULL);
+
+	/* Re-open sockets if wlan0 came up after startup */
+	if (pr->arp_fd < 0) {
+		if (get_iface_info(PRES_IFACE, &pr->ifindex, pr->local_mac,
+		                   &pr->local_ip, &pr->local_mask) == 0) {
+			pr->arp_fd = open_arp_socket(pr->ifindex);
+			if (pr->udp_fd < 0) {
+				pr->udp_fd = socket(AF_INET, SOCK_DGRAM, 0);
+				if (pr->udp_fd >= 0) {
+					int fl = fcntl(pr->udp_fd, F_GETFL, 0);
+					if (fl >= 0) fcntl(pr->udp_fd, F_SETFL, fl | O_NONBLOCK);
+				}
+			}
+		}
+		if (pr->arp_fd < 0) return;
+	}
+
+	/* 1. Drain any incoming ARP replies (non-blocking) */
+	struct arp_eth_pkt pkt;
+	while (recv(pr->arp_fd, &pkt, sizeof(pkt), 0) >= (ssize_t)sizeof(pkt)) {
+		if (ntohs(pkt.eth_type) != ETH_P_ARP) continue;
+		/* Accept both ARP reply (2) and gratuitous/probe request (1) from device MAC */
+		uint16_t op = ntohs(pkt.oper);
+		if (op != 1 && op != 2) continue;
+		for (int i = 0; i < pr->num_devs; i++) {
+			if (memcmp(pr->devs[i].mac, pkt.sha, 6) == 0) {
+				pr->devs[i].last_seen = now;
+				if (pkt.spa != 0) pr->devs[i].last_ip = pkt.spa;
+			}
+		}
+	}
+
+	/* 2. Continue gentle /24 ARP sweep (32 IPs per 500ms tick -> ~4s total, non-blocking) */
+	if (pr->sweep_host >= 1 && pr->sweep_host <= 254) {
+		uint32_t net = ntohl(pr->local_ip & pr->local_mask);
+		int end = pr->sweep_host + PRES_SWEEP_BATCH - 1;
+		if (end > 254) end = 254;
+		for (int h = pr->sweep_host; h <= end; h++) {
+			uint32_t tip = htonl(net | (uint32_t)h);
+			send_arp_request(pr->arp_fd, pr->ifindex, pr->local_mac, pr->local_ip, tip);
+		}
+		pr->sweep_host = (end < 254) ? (end + 1) : 0;
+	}
+
+	/* 3. Periodic probe every 30s: direct mDNS wake + ARP to known IPs */
+	if (pr->last_probe == 0 || (now - pr->last_probe) >= PRES_PROBE_INTERVAL) {
+		pr->last_probe = now;
+		refresh_ips_from_proc_arp(pr);
+		int need_sweep = 0;
+		for (int i = 0; i < pr->num_devs; i++) {
+			if (pr->devs[i].last_ip != 0) {
+				send_mdns_wake(pr->udp_fd, pr->devs[i].last_ip);
+				send_arp_request(pr->arp_fd, pr->ifindex,
+				                 pr->local_mac, pr->local_ip,
+				                 pr->devs[i].last_ip);
+			}
+			if (pr->devs[i].last_ip == 0 ||
+			    pr->devs[i].last_seen == 0 ||
+			    (now - pr->devs[i].last_seen) >= 60) {
+				need_sweep = 1;
+			}
+		}
+		if (need_sweep && pr->sweep_host == 0) {
+			pr->sweep_host = 1;
+		}
+	}
+
+	/* 4. Evaluate Home / Away state transition */
+	long ttl_sec = (long)pr->timeout_min * 60;
+	int any_home = 0;
+	const char *who = NULL;
+	for (int i = 0; i < pr->num_devs; i++) {
+		if (pr->devs[i].last_seen > 0 && (now - pr->devs[i].last_seen) <= ttl_sec) {
+			any_home = 1;
+			if (!who) who = pr->devs[i].label;
+		}
+	}
+
+	enum pres_state next_state = pr->state;
+	if (any_home) {
+		next_state = PRES_HOME;
+	} else if ((now - pr->start_time) >= 12) {
+		/* Wait at least 12s after startup/reload for initial /24 sweep to finish */
+		next_state = PRES_AWAY;
+	}
+
+	if (next_state != pr->state) {
+		pr->state = next_state;
+		if (next_state == PRES_HOME) {
+			syslog(LOG_INFO, "Presence: HOME (%s detected) -> motion disarmed%s",
+			       who ? who : "device",
+			       pr->privacy_mode ? " + Privacy Mode (stopping RTSP)" : "");
+			if (pr->privacy_mode && !pr->rtsp_stopped_by_privacy) {
+				char *cmd[] = { "/etc/scripts/20-rtsp-server", "stop", NULL };
+				run_cmd(cmd, 0);
+				pr->rtsp_stopped_by_privacy = 1;
+			}
+		} else if (next_state == PRES_AWAY) {
+			syslog(LOG_INFO, "Presence: AWAY (no trusted device for %dm) -> motion armed%s",
+			       pr->timeout_min,
+			       pr->rtsp_stopped_by_privacy ? " + restoring RTSP" : "");
+			if (pr->rtsp_stopped_by_privacy) {
+				char *cmd[] = { "/etc/scripts/20-rtsp-server", "start", NULL };
+				run_cmd(cmd, 0);
+				pr->rtsp_stopped_by_privacy = 0;
+				md->suppress_until = now + 10;
+			}
+		}
+		write_md_state(md, pr, now);
+	}
+}
+
+static void apply_md_from_conf(struct md_runtime *rt, const struct presence_runtime *pr)
 {
 	rt->enabled       = read_md_conf_int("MD_ENABLE", 0, 0, 1);
 	rt->sensitivity   = read_md_conf_int("MD_SENSITIVITY", 60, 1, 100);
@@ -712,7 +1215,7 @@ static void apply_md_from_conf(struct md_runtime *rt)
 
 	/* Brief settle window after config change */
 	rt->suppress_until = time(NULL) + 2;
-	write_md_state(rt, time(NULL));
+	write_md_state(rt, pr, time(NULL));
 
 	syslog(LOG_INFO,
 	       "Motion: %s (sens=%d thr=0x%x min_blocks=%d cooldown=%ds snap=%d max=%d)",
@@ -915,7 +1418,9 @@ static void md_record_snap_idx(const char *fname,
 	fclose(f);
 }
 
-static void md_finish_snapshot(struct md_runtime *rt, time_t now)
+static void md_finish_snapshot(struct md_runtime *rt,
+                               const struct presence_runtime *pr,
+                               time_t now)
 {
 	if (!rt->snap_pending) return;
 
@@ -950,22 +1455,26 @@ static void md_finish_snapshot(struct md_runtime *rt, time_t now)
 		md_record_snap_idx(fname, rt->snap_reports, rt->snap_mask);
 		md_prune_snapshots(rt->max_snapshots);
 		md_log_event(rt->snap_ts, rt->snap_blocks, fname);
-		write_md_state(rt, now);
+		write_md_state(rt, pr, now);
 	} else {
 		syslog(LOG_WARNING, "Motion: failed to save snapshot %s", dst);
 	}
 }
 
-static void poll_motion(struct md_runtime *rt, int tick)
+static void poll_motion(struct md_runtime *rt,
+                        const struct presence_runtime *pr,
+                        int tick)
 {
 	time_t now = time(NULL);
 
 	if (rt->snap_pending) {
-		md_finish_snapshot(rt, now);
+		md_finish_snapshot(rt, pr, now);
 	}
 
-	/* When disabled, sample once per second for live Web UI tuning preview */
-	if (!rt->enabled && (tick % 2) != 0) {
+	int eff_en = md_is_effectively_enabled(rt, pr);
+
+	/* When disarmed/paused, sample once per second for live Web UI tuning preview */
+	if (!eff_en && (tick % 2) != 0) {
 		return;
 	}
 
@@ -990,7 +1499,7 @@ static void poll_motion(struct md_runtime *rt, int tick)
 	memcpy(rt->last_reports, reports, sizeof(reports));
 
 	int triggered = 0;
-	if (rt->enabled &&
+	if (eff_en &&
 	    now >= rt->suppress_until &&
 	    active >= rt->min_blocks &&
 	    (rt->last_trigger == 0 || (now - rt->last_trigger) >= rt->cooldown)) {
@@ -1009,7 +1518,7 @@ static void poll_motion(struct md_runtime *rt, int tick)
 
 	if (triggered || changed || (now - rt->last_state_write) >= 2) {
 		rt->last_state_write = now;
-		write_md_state(rt, now);
+		write_md_state(rt, pr, now);
 	}
 }
 
@@ -1021,8 +1530,10 @@ int main(int argc, char **argv)
 			enable_ir = 0;
 		} else if (strcmp(argv[i], "--apply-osd") == 0) {
 			return apply_osd_from_conf(NULL);
+		} else if (strcmp(argv[i], "--scan-lan") == 0) {
+			return run_lan_scan();
 		} else if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
-			printf("Usage: fang-hwmon [--no-ir | --apply-osd]\n");
+			printf("Usage: fang-hwmon [--no-ir | --apply-osd | --scan-lan]\n");
 			return 0;
 		}
 	}
@@ -1052,9 +1563,14 @@ int main(int argc, char **argv)
 	int ir_debounce = 0;
 	struct osd_runtime osd_rt;
 	apply_osd_from_conf(&osd_rt);
+	struct presence_runtime pres_rt;
+	memset(&pres_rt, 0, sizeof(pres_rt));
+	pres_rt.arp_fd = -1;
+	pres_rt.udp_fd = -1;
+	apply_presence_from_conf(&pres_rt);
 	struct md_runtime md_rt;
 	memset(&md_rt, 0, sizeof(md_rt));
-	apply_md_from_conf(&md_rt);
+	apply_md_from_conf(&md_rt, &pres_rt);
 
 	/* Run initial IR check on tick 2 (1s after startup, matching legacy sleep 1) */
 	while (g_running) {
@@ -1063,14 +1579,18 @@ int main(int argc, char **argv)
 			g_reload = 0;
 			do_reload = 1;
 			apply_osd_from_conf(&osd_rt);
-			apply_md_from_conf(&md_rt);
+			apply_presence_from_conf(&pres_rt);
+			apply_md_from_conf(&md_rt, &pres_rt);
 		}
 
 		/* 0. Local-time OSD clock update (1x/sec, zero fork/exec) */
 		update_osd_clock(&osd_rt);
 
+		/* 0a. Auto-Presence (Home/Away via raw ARP + mDNS, non-blocking) */
+		poll_presence(&pres_rt, &md_rt);
+
 		/* 0b. Hardware Motion Detection poll (channel 2, non-blocking) */
-		poll_motion(&md_rt, tick);
+		poll_motion(&md_rt, &pres_rt, tick);
 
 		/* 1. SETUP button check (every 500ms) */
 		if (is_button_pressed()) {
@@ -1146,6 +1666,7 @@ int main(int argc, char **argv)
 		}
 	}
 
+	presence_close_sockets(&pres_rt);
 	unlink(PID_FILE);
 	syslog(LOG_INFO, "Stopped cleanly");
 	closelog();

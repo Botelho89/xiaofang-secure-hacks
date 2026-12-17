@@ -56,6 +56,39 @@ sanitize_mask()
   fi
 }
 
+sanitize_devices()
+{
+  printf '%s\n' "$1" | awk -F',' '
+    {
+      out = ""; cnt = 0
+      for (i = 1; i <= NF && cnt < 6; i++) {
+        entry = $i
+        gsub(/^[ \t]+|[ \t]+$/, "", entry)
+        if (entry == "") continue
+        eq = index(entry, "=")
+        if (eq > 0) {
+          mac = tolower(substr(entry, 1, eq - 1))
+          lbl = substr(entry, eq + 1)
+        } else {
+          mac = tolower(entry)
+          lbl = ""
+        }
+        if (mac !~ /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/) continue
+        if (mac == "00:00:00:00:00:00" || mac == "ff:ff:ff:ff:ff:ff") continue
+        if (mac in seen) continue
+        seen[mac] = 1
+        gsub(/[^A-Za-z0-9 _-]/, "", lbl)
+        gsub(/^[ \t]+|[ \t]+$/, "", lbl)
+        if (length(lbl) > 20) lbl = substr(lbl, 1, 20)
+        if (lbl == "") lbl = "Device " (cnt + 1)
+        out = (out == "" ? "" : out ",") mac "=" lbl
+        cnt++
+      }
+      print out
+    }
+  '
+}
+
 # Handle fast JSON status & snapshot image serving before HTML header
 if [ "$REQUEST_METHOD" = "GET" ] && [ -n "$QUERY_STRING" ]; then
   parse_params
@@ -76,6 +109,20 @@ if [ "$REQUEST_METHOD" = "GET" ] && [ -n "$QUERY_STRING" ]; then
     else
       echo '{"enabled":0,"active_blocks":0,"min_blocks":4,"threshold":74,"sensitivity":60,"cooldown":15,"suppressed":0,"event_count":0,"last_event_ts":0,"last_event_file":"","reports":[0,0,0,0,0,0],"mask":[0,0,0,0,0,0]}'
     fi
+    exit 0
+  elif [ "$F_action" = "scan_lan" ]; then
+    if ! check_session; then
+      echo "Status: 401 Unauthorized"
+      echo "Content-Type: application/json"
+      echo "Cache-Control: no-store"
+      echo ""
+      echo '{"error":"unauthorized"}'
+      exit 0
+    fi
+    echo "Content-Type: application/json"
+    echo "Cache-Control: no-store"
+    echo ""
+    /usr/bin/fang-hwmon --scan-lan 2>/dev/null || echo '[]'
     exit 0
   elif [ "$F_action" = "img" ]; then
     if ! check_session no_touch; then
@@ -134,6 +181,10 @@ MD_COOLDOWN="${MD_COOLDOWN:-15}"
 MD_SAVE_SNAPSHOT="${MD_SAVE_SNAPSHOT:-1}"
 MD_MAX_SNAPSHOTS="${MD_MAX_SNAPSHOTS:-50}"
 MD_MASK="${MD_MASK:-0x0 0x0 0x0 0x0 0x0 0x0}"
+MD_PRESENCE_ENABLE="${MD_PRESENCE_ENABLE:-0}"
+MD_PRESENCE_TIMEOUT="${MD_PRESENCE_TIMEOUT:-5}"
+MD_PRESENCE_PRIVACY="${MD_PRESENCE_PRIVACY:-0}"
+MD_PRESENCE_DEVICES="${MD_PRESENCE_DEVICES}"
 EOF
   chmod 600 "$tmp"
   mv -f "$tmp" "$MOTION_CONF"
@@ -156,6 +207,10 @@ MD_COOLDOWN="15"
 MD_SAVE_SNAPSHOT="1"
 MD_MAX_SNAPSHOTS="50"
 MD_MASK="0x0 0x0 0x0 0x0 0x0 0x0"
+MD_PRESENCE_ENABLE="0"
+MD_PRESENCE_TIMEOUT="5"
+MD_PRESENCE_PRIVACY="0"
+MD_PRESENCE_DEVICES=""
 [ -f "$MOTION_CONF" ] && . "$MOTION_CONF"
 
 if [ "$REQUEST_METHOD" = "POST" ]; then
@@ -172,6 +227,10 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         MD_COOLDOWN="$(clamp_int "$F_md_cooldown" 5 300 15)"
         MD_MAX_SNAPSHOTS="$(clamp_int "$F_md_max_snapshots" 10 500 50)"
         MD_MASK="$(sanitize_mask "$F_md_mask")"
+        [ "$F_md_pres_enable" = "1" ] && MD_PRESENCE_ENABLE="1" || MD_PRESENCE_ENABLE="0"
+        [ "$F_md_pres_privacy" = "1" ] && MD_PRESENCE_PRIVACY="1" || MD_PRESENCE_PRIVACY="0"
+        MD_PRESENCE_TIMEOUT="$(clamp_int "$F_md_pres_timeout" 2 30 5)"
+        MD_PRESENCE_DEVICES="$(sanitize_devices "$F_md_pres_devices")"
         save_motion_conf
         reload_hwmon
         redirect_motion "saved"
@@ -209,6 +268,8 @@ SNAP_SIZE="$(du -sh "$MOTION_DIR" 2>/dev/null | awk '{print $1}')"
 
 CHK_EN=""; [ "$MD_ENABLE" = "1" ] && CHK_EN="checked"
 CHK_SNAP=""; [ "$MD_SAVE_SNAPSHOT" = "1" ] && CHK_SNAP="checked"
+CHK_PRES=""; [ "$MD_PRESENCE_ENABLE" = "1" ] && CHK_PRES="checked"
+CHK_PRIV=""; [ "$MD_PRESENCE_PRIVACY" = "1" ] && CHK_PRIV="checked"
 
 render_header "Motion Detection" "motion"
 cat << EOF
@@ -250,7 +311,7 @@ cat << EOF
     <div class="card" style="margin-bottom:0; padding:0.9rem 1.1rem;">
       <div class="kpi-label">Hardware MD Status</div>
       <div class="kpi-val" id="kpi-state">$( [ "$MD_ENABLE" = "1" ] && echo '<span class="badge badge-success">Armed</span>' || echo '<span class="badge badge-warn">Disarmed</span>' )</div>
-      <div class="cell-sub">SN98600 ISP ch2 (0% CPU)</div>
+      <div class="cell-sub" id="kpi-pres-sub">SN98600 ISP ch2 (0% CPU)</div>
     </div>
     <div class="card" style="margin-bottom:0; padding:0.9rem 1.1rem;">
       <div class="kpi-label">Live Active Blocks</div>
@@ -305,6 +366,10 @@ cat << EOF
         <input type="hidden" name="csrf" value="${CSRF_TOKEN}">
         <input type="hidden" name="action" value="save">
         <input type="hidden" name="md_mask" id="md_mask_input" value="$(html_escape "$MD_MASK")">
+        <input type="hidden" name="md_pres_enable" id="h_pres_enable" value="${MD_PRESENCE_ENABLE}">
+        <input type="hidden" name="md_pres_timeout" id="h_pres_timeout" value="${MD_PRESENCE_TIMEOUT}">
+        <input type="hidden" name="md_pres_privacy" id="h_pres_privacy" value="${MD_PRESENCE_PRIVACY}">
+        <input type="hidden" name="md_pres_devices" id="h_pres_devices" value="$(html_escape "$MD_PRESENCE_DEVICES")">
 
         <div class="form-group">
           <label style="display:flex;align-items:center;gap:0.55rem;cursor:pointer;">
@@ -350,6 +415,52 @@ cat << EOF
           <button type="submit" class="btn btn-primary">Save Zones &amp; Settings</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <div class="card-title">Auto-Presence (Home / Away by Phone MAC)</div>
+      <div class="header-actions">
+        <button type="button" class="btn btn-sm" id="btn-scan-lan">Scan LAN Devices</button>
+        <button type="button" class="btn btn-primary btn-sm" id="btn-save-pres">Save Zones &amp; Settings</button>
+      </div>
+    </div>
+    <div class="grid grid-2" style="gap:1.25rem;">
+      <div>
+        <div class="form-group">
+          <label style="display:flex;align-items:center;gap:0.55rem;cursor:pointer;">
+            <input type="checkbox" id="ui_pres_enable" ${CHK_PRES} style="width:auto;">
+            <span><strong>Auto-disarm when trusted phones are on Wi-Fi</strong></span>
+          </label>
+          <div class="hint">Uses zero-fork raw ARP + mDNS probes on your LAN. When any registered phone is home, Motion Detection pauses automatically; when all phones leave, it arms itself.</div>
+        </div>
+        <div class="grid grid-2">
+          <div class="form-group">
+            <label for="ui_pres_timeout">Away Timeout (2&ndash;30 min)</label>
+            <input type="number" id="ui_pres_timeout" min="2" max="30" value="${MD_PRESENCE_TIMEOUT}">
+            <div class="hint">Grace period for Android Doze.</div>
+          </div>
+          <div class="form-group" style="display:flex;align-items:center;">
+            <label style="display:flex;align-items:center;gap:0.55rem;cursor:pointer;margin-top:0.5rem;">
+              <input type="checkbox" id="ui_pres_privacy" ${CHK_PRIV} style="width:auto;">
+              <span><strong>Privacy Mode:</strong> also stop RTSP video &amp; mic while Home</span>
+            </label>
+          </div>
+        </div>
+        <div class="hint" style="margin-top:0.35rem;"><strong>Android tip:</strong> in your phone's Wi-Fi settings for this home network, set <em>Privacy &rarr; Use device MAC</em> (disable randomized MAC).</div>
+      </div>
+
+      <div>
+        <div style="font-weight:600;font-size:0.86rem;margin-bottom:0.45rem;">Trusted Devices (up to 6)</div>
+        <div id="pres-dev-list" style="display:flex;flex-direction:column;gap:0.4rem;margin-bottom:0.65rem;"></div>
+        <div class="btn-row">
+          <input type="text" id="new-mac" placeholder="aa:bb:cc:dd:ee:ff" style="flex:1;min-width:140px;">
+          <input type="text" id="new-lbl" placeholder="Name (e.g. William)" style="flex:1;min-width:110px;">
+          <button type="button" class="btn btn-sm" id="btn-add-dev">Add</button>
+        </div>
+        <div id="lan-scan-results" style="margin-top:0.65rem;"></div>
+      </div>
     </div>
   </div>
 
@@ -591,6 +702,26 @@ cat << EOF
         if (d.last_event_ts && d.last_event_ts > 0) {
           document.getElementById('kpi-last').textContent = new Date(d.last_event_ts * 1000).toLocaleString();
         }
+        if (d.presence) {
+          var stEl = document.getElementById('kpi-state');
+          var subEl = document.getElementById('kpi-pres-sub');
+          if (d.presence.enable && d.presence.devices && d.presence.devices.length) {
+            if (d.presence.state === 'home') {
+              stEl.innerHTML = '<span class="badge badge-warn">Disarmed (Home)</span>';
+              subEl.textContent = d.presence.privacy ? 'Privacy Mode: MD + RTSP paused' : 'Auto-Presence: trusted phone detected';
+            } else if (d.presence.state === 'away') {
+              stEl.innerHTML = d.enabled ? '<span class="badge badge-success">Armed (Away)</span>' : '<span class="badge badge-warn">Disarmed</span>';
+              subEl.textContent = 'Auto-Presence: everyone away';
+            } else {
+              stEl.innerHTML = '<span class="badge badge-warn">Scanning LAN...</span>';
+              subEl.textContent = 'Auto-Presence: initial sweep';
+            }
+          } else {
+            stEl.innerHTML = d.enabled ? '<span class="badge badge-success">Armed</span>' : '<span class="badge badge-warn">Disarmed</span>';
+            subEl.textContent = 'SN98600 ISP ch2 (0% CPU)';
+          }
+          if (window.updatePresenceBadges) window.updatePresenceBadges(d.presence);
+        }
         var minB = parseInt(minBlocksEl.value, 10) || d.min_blocks || 4;
         var alarm = d.active_blocks >= minB;
         for (var i = 0; i < 192; i++) {
@@ -645,6 +776,160 @@ cat << EOF
   window.addEventListener('keydown', function(e) {
     if (e.key === 'Escape' && lb.classList.contains('open')) closeLightbox();
   });
+
+  /* Auto-Presence device manager & LAN scanner */
+  var uiPresEn = document.getElementById('ui_pres_enable');
+  var uiPresTo = document.getElementById('ui_pres_timeout');
+  var uiPresPr = document.getElementById('ui_pres_privacy');
+  var hPresEn = document.getElementById('h_pres_enable');
+  var hPresTo = document.getElementById('h_pres_timeout');
+  var hPresPr = document.getElementById('h_pres_privacy');
+  var hPresDevs = document.getElementById('h_pres_devices');
+  var presListEl = document.getElementById('pres-dev-list');
+  var scanResEl = document.getElementById('lan-scan-results');
+  var presDevs = [];
+  var livePresMap = {};
+
+  function loadPresDevs() {
+    presDevs = [];
+    var raw = (hPresDevs.value || '').trim();
+    if (!raw) return;
+    raw.split(',').forEach(function(item) {
+      var p = item.split('=');
+      var mac = (p[0] || '').trim().toLowerCase();
+      var lbl = (p[1] || '').trim();
+      if (/^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/.test(mac)) {
+        presDevs.push({ mac: mac, label: lbl || 'Device' });
+      }
+    });
+  }
+
+  function syncPresInputs() {
+    hPresEn.value = uiPresEn.checked ? '1' : '0';
+    hPresTo.value = uiPresTo.value || '5';
+    hPresPr.value = uiPresPr.checked ? '1' : '0';
+    hPresDevs.value = presDevs.map(function(d) { return d.mac + '=' + d.label; }).join(',');
+  }
+
+  function renderPresDevs() {
+    presListEl.innerHTML = '';
+    if (!presDevs.length) {
+      presListEl.innerHTML = '<div class="hint">No phones registered yet. Click "Scan LAN Devices" or add a MAC below.</div>';
+      return;
+    }
+    presDevs.forEach(function(d, idx) {
+      var row = document.createElement('div');
+      row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:0.5rem;padding:0.45rem 0.65rem;background:var(--bg-card-alt);border:1px solid var(--border);border-radius:6px;font-size:0.82rem;';
+      var live = livePresMap[d.mac];
+      var badge = '';
+      if (live && live.seen_ago >= 0) {
+        var toSec = (parseInt(uiPresTo.value, 10) || 5) * 60;
+        var home = live.seen_ago <= toSec;
+        var agoStr = live.seen_ago < 60 ? (live.seen_ago + 's ago') : (Math.floor(live.seen_ago / 60) + 'm ago');
+        badge = ' <span class="badge ' + (home ? 'badge-success' : 'badge-warn') + '">' + (home ? 'Home' : 'Away') + ' &bull; ' + agoStr + '</span>';
+      }
+      var left = document.createElement('div');
+      left.innerHTML = '<strong>' + d.label + '</strong> <span class="hint" style="font-family:monospace;">' + d.mac + '</span>' + badge;
+      var rm = document.createElement('button');
+      rm.type = 'button';
+      rm.className = 'btn btn-sm btn-danger';
+      rm.textContent = '×';
+      rm.onclick = function() {
+        presDevs.splice(idx, 1);
+        syncPresInputs();
+        renderPresDevs();
+        markDirty();
+      };
+      row.appendChild(left);
+      row.appendChild(rm);
+      presListEl.appendChild(row);
+    });
+  }
+
+  window.updatePresenceBadges = function(p) {
+    livePresMap = {};
+    if (p && p.devices) {
+      p.devices.forEach(function(d) { livePresMap[d.mac] = d; });
+    }
+    renderPresDevs();
+  };
+
+  function addDevice(mac, label) {
+    mac = (mac || '').trim().toLowerCase();
+    label = (label || '').replace(/[^A-Za-z0-9 _-]/g, '').trim().slice(0, 20);
+    if (!/^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/.test(mac)) {
+      alert('Invalid MAC address format. Expected aa:bb:cc:dd:ee:ff');
+      return;
+    }
+    if (presDevs.length >= 6) {
+      alert('Maximum 6 trusted devices supported.');
+      return;
+    }
+    for (var i = 0; i < presDevs.length; i++) {
+      if (presDevs[i].mac === mac) return;
+    }
+    presDevs.push({ mac: mac, label: label || ('Phone ' + (presDevs.length + 1)) });
+    syncPresInputs();
+    renderPresDevs();
+    markDirty();
+  }
+
+  uiPresEn.addEventListener('change', function() { syncPresInputs(); markDirty(); });
+  uiPresTo.addEventListener('input', function() { syncPresInputs(); markDirty(); });
+  uiPresPr.addEventListener('change', function() { syncPresInputs(); markDirty(); });
+  document.getElementById('btn-save-pres').addEventListener('click', function() {
+    syncPresInputs();
+    isDirty = false;
+    form.submit();
+  });
+  document.getElementById('btn-add-dev').addEventListener('click', function() {
+    var mEl = document.getElementById('new-mac');
+    var lEl = document.getElementById('new-lbl');
+    addDevice(mEl.value, lEl.value);
+    mEl.value = '';
+    lEl.value = '';
+  });
+
+  document.getElementById('btn-scan-lan').addEventListener('click', function() {
+    var btn = this;
+    btn.disabled = true;
+    btn.textContent = 'Scanning LAN (~1.5s)...';
+    scanResEl.innerHTML = '<div class="hint">Sweeping local subnet via ARP...</div>';
+    fetch('/cgi-bin/motion?action=scan_lan', { cache: 'no-store' })
+      .then(function(r) { return r.json(); })
+      .then(function(list) {
+        btn.disabled = false;
+        btn.textContent = 'Scan LAN Devices';
+        if (!list || !list.length) {
+          scanResEl.innerHTML = '<div class="hint">No devices replied on LAN.</div>';
+          return;
+        }
+        scanResEl.innerHTML = '<div class="hint" style="margin-bottom:0.35rem;">Discovered on LAN (' + list.length + '): click + Add to trust</div>';
+        list.forEach(function(item) {
+          var r = document.createElement('div');
+          r.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:0.5rem;padding:0.3rem 0.55rem;background:var(--bg-card-alt);border:1px solid var(--border);border-radius:5px;margin-bottom:0.3rem;font-size:0.78rem;';
+          r.innerHTML = '<span style="font-family:monospace;">' + item.ip + ' &bull; ' + item.mac + '</span>';
+          var ab = document.createElement('button');
+          ab.type = 'button';
+          ab.className = 'btn btn-sm';
+          ab.textContent = '+ Add';
+          ab.onclick = function() {
+            var name = prompt('Label for ' + item.mac + ' (' + item.ip + '):', 'Phone');
+            if (name !== null) addDevice(item.mac, name);
+          };
+          r.appendChild(ab);
+          scanResEl.appendChild(r);
+        });
+      })
+      .catch(function() {
+        btn.disabled = false;
+        btn.textContent = 'Scan LAN Devices';
+        scanResEl.innerHTML = '<div class="hint">LAN scan failed.</div>';
+      });
+  });
+
+  loadPresDevs();
+  renderPresDevs();
 
   /* Paginated gallery (12 per page) + 2-at-a-time thumbnail loader after preview finishes */
   if (window.MD_SNAPS && MD_SNAPS.length) {

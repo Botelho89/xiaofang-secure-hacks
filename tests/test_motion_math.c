@@ -65,11 +65,36 @@ static void test_snap_name_validation(void)
 	printf("[PASS] test_snap_name_validation\n");
 }
 
+static void test_mac_and_devices(void)
+{
+	uint8_t mac[6];
+	char fmt[18];
+	assert(md_parse_mac("F4:B5:20:08:41:72", mac) == 0);
+	md_format_mac(mac, fmt);
+	assert(strcmp(fmt, "f4:b5:20:08:41:72") == 0);
+
+	assert(md_parse_mac("00:00:00:00:00:00", mac) == -1);
+	assert(md_parse_mac("ff:ff:ff:ff:ff:ff", mac) == -1);
+	assert(md_parse_mac("zz:bb:cc:dd:ee:ff", mac) == -1);
+	assert(md_parse_mac("11:22:33", mac) == -1);
+
+	struct presence_dev_cfg devs[PRESENCE_MAX_DEVS];
+	int n = md_parse_devices(
+		"F4:B5:20:08:41:72=William,11:22:33:44:55:66=Namorada,f4:b5:20:08:41:72=Dup,bad=Skip,aa:bb:cc:dd:ee:01=",
+		devs, PRESENCE_MAX_DEVS);
+	assert(n == 3);
+	assert(strcmp(devs[0].label, "William") == 0);
+	assert(strcmp(devs[1].label, "Namorada") == 0);
+	assert(strcmp(devs[2].label, "Device 3") == 0);
+	printf("[PASS] test_mac_and_devices\n");
+}
+
 int main(void)
 {
 	test_sensitivity_mapping();
 	test_parse_and_popcount();
 	test_snap_name_validation();
+	test_mac_and_devices();
 	printf("All motion_math tests passed!\n");
 	return 0;
 }

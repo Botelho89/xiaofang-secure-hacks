@@ -2,7 +2,7 @@
 
 > **Read this first when resuming work.** It holds the current focus and the next steps. Every open item is in [BACKLOG.md](BACKLOG.md), and the history of findings is in [JOURNAL.md](JOURNAL.md). Update this page at the end of every work session (see the session protocol in [`AGENTS.md`](../../AGENTS.md)).
 
-**Last session:** 2026-12-16  
+**Last session:** 2026-12-17  
 **Target device:** Xiaomi XiaoFang 1S (Sonix SN98600 / SC2135 / RTL8188EUS)
 
 ---
@@ -11,15 +11,12 @@
 
 Make the project installable by other people with **factory-stock** cameras and ship ready-to-flash MicroSD images.
 
-## Last session (2026-12-16)
+## Last session (2026-12-17)
 
-* Verified 4.5-day soak health on `192.168.10.110` (`up 4 days, 11:53`, load `0.16`, `0` zombies, `crash_log=none`, same `rtsp=1006` and `hwmon=21746` PIDs, only `72 KB` RAM delta, live local-time OSD `Sala  2026-12-16 18:24:56 BRT`).
-* **TASK-007 (closed, `e9305e3`):** built rootless MicroSD image generator [`scripts/build_sdcard_image.sh`](../../scripts/build_sdcard_image.sh) + `make sdcard_image` (and `--recovery` mode), [`tests/test_sdcard_image.sh`](../../tests/test_sdcard_image.sh) (`make test` **5/5**), and updated [`docs/user/INSTALL.md`](../user/INSTALL.md).
-* **TASK-013 (closed — measured):** `ffprobe` over 12 s with 2 forced hardware snapshots showed `25.9 fps` avg and max inter-frame gap of only `116.2 ms` (~3 frames); moving snapshots to a separate thread is unnecessary.
-* **Hardware Motion Detection (new, deployed live on `192.168.10.110`):** integrated SN98600 ISP channel 2 (`16×12` grid, 0% CPU even with RTSP idle) into [`fang-hwmon`](../../src/fang_hwmon/main.c) with [`motion_math.h`](../../src/fang_hwmon/motion_math.h), IR-Cut 6 s false-alarm suppression, non-blocking JPEG capture to `/media/motion/` with circular pruning, and [`/cgi-bin/motion`](../../custom_os/rootfs_overlay/www/cgi-bin/motion) (live 1 Hz heatmap, interactive click/drag 16×12 zone mask editor, gallery + lightbox, CSRF + path-traversal protection). Host tests **6/6 PASSED** (`test_motion_math` added); live end-to-end trigger & 110 KB JPEG capture verified.
-* **TASK-001 (closed, `2556fe1`):** validated `prepare_sdcard.sh` on a real 8 GB MicroSD (`/dev/sdd`): `--recovery` (`FANG_RECOV`), normal install (`FANG_BOOT` 256M FAT32 + `FANG_ROOTFS` 7G ext2, `root:root` & exec bits verified via `udisksctl`), and LUKS+LVM host-disk guard (`BUG-008` blocked `/dev/sda` immediately). Added `udevadm settle` + pre-`mkfs` unmount and expanded `--help` in `prepare_sdcard.sh` and `scripts/build_sdcard_image.sh`.
-* **TASK-014 (progress) & TASK-010 (checked):** verified GStreamer `rtspsrc` (TCP + UDP, H.264 + PCMA) Digest auth + clean `TEARDOWN`; checked `/proc/buddyinfo` after 4.5 days uptime (`2`× 2 MB + `5`× 512 KB contiguous blocks free, healthy).
-* **Earlier session (2026-12-12):** closed **BUG-016 + OSD v2** (`f04a996`, `9a4b341`), **TASK-009** (`56dab75` `fang-hwmon`), **TASK-008** (`de3aec6` Snapshot API Token), **BUG-011 & ANL-006** (`9ddad45`), **BUG-015** (`36754c0`), and **TASK-012 / BUG-006 / TASK-006 / TASK-005** (`17d81ef`).
+* **Auto-Presence by Phone MAC (`fang-hwmon` + `/cgi-bin/motion`, deployed live on `192.168.10.110`):** implemented zero-fork raw `AF_PACKET` ARP + unicast mDNS (UDP 5353) presence engine in [`fang-hwmon`](../../src/fang_hwmon/main.c) (`46 KB` stripped ARMv5, `libc.so.0` only) supporting up to 6 trusted MACs, automatic `/24` IP-change discovery, configurable Away Timeout (`2–30 min` for Android Doze), optional Privacy Mode (also stops/restarts RTSP when Home/Away), and one-shot `fang-hwmon --scan-lan` (`1.59 s`, 5 LAN devices discovered live).
+* **Web UI security & performance (`65adea1`, `a3ad693`, `cf2e46b`, `048bf71`):** added per-snapshot trigger-block lightbox overlay (`/media/motion/events.idx`), sticky unsaved-changes bar + PRG `303` redirect, 15-minute idle session timeout (`SESSION_IDLE_TTL=900` with `no_touch` for background polling), and replaced the 550-fork gallery shell loop with a single `awk` pass + 12-item pagination + 2-at-a-time thumbnail queue (`20.36 s -> 1.56 s`).
+* **Verification:** `make test` **6/6 PASSED** (including `test_mac_and_devices`); full 7-tier `make hil_test` **53/53 (100.0%)** in `174.11 s`; MicroSD write telemetry measured at `21.5 MB` over `21h 37m` (~7.3 GB/year).
+* **Earlier session (2026-12-16):** shipped Hardware Motion Detection (`adf677a`), closed **TASK-001** (`c99f580`, real 8 GB MicroSD + LUKS/LVM guard), **TASK-007** (`e9305e3`, rootless `.img.gz`), and **TASK-013** (`f250cc4`).
 
 ## Next steps (in order)
 
@@ -68,7 +65,7 @@ Make the project installable by other people with **factory-stock** cameras and 
 - [x] **24/7 memory & log protection:** `256 KB` RAM ring-buffer `syslogd` owning `/dev/log` + `04-logrotate` daemon.
 - [x] **Parameterized 7-tier HIL suite:** Environment-configurable IP/credentials, pure-Python `rtsp_probe.py` fallback, and night-mode AE framerate tolerance.
 - [x] **MicroSD firmware update & rollback (`TASK-015`):** `make release`, `/usr/bin/fang-update`, `/cgi-bin/update` web upload, System UI card, and `scripts/deploy_update.sh`.
-- [x] **Hardware Motion Detection & Snapshot Gallery:** SN98600 ISP channel 2 (`16×12` grid, 0% CPU) in [`fang-hwmon`](../../src/fang_hwmon/main.c) + [`/cgi-bin/motion`](../../custom_os/rootfs_overlay/www/cgi-bin/motion) interactive zone mask editor, live heatmap, and circular MicroSD gallery (`/media/motion/`).
+- [x] **Hardware Motion Detection & Auto-Presence:** SN98600 ISP channel 2 (`16×12` grid, 0% CPU) + zero-fork raw ARP/mDNS phone MAC presence (Home/Away + optional Privacy Mode + LAN scanner) in [`fang-hwmon`](../../src/fang_hwmon/main.c) and [`/cgi-bin/motion`](../../custom_os/rootfs_overlay/www/cgi-bin/motion).
 
 ---
 
