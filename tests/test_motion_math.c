@@ -89,12 +89,39 @@ static void test_mac_and_devices(void)
 	printf("[PASS] test_mac_and_devices\n");
 }
 
+static void test_http_url_parser(void)
+{
+	char host[128], path[192];
+	int port = 0;
+
+	assert(md_parse_http_url("http://192.168.10.50:8123/api/webhook/xiaofang",
+	                         host, sizeof(host), &port, path, sizeof(path)) == 0);
+	assert(strcmp(host, "192.168.10.50") == 0);
+	assert(port == 8123);
+	assert(strcmp(path, "/api/webhook/xiaofang") == 0);
+
+	assert(md_parse_http_url("http://homeassistant.local",
+	                         host, sizeof(host), &port, path, sizeof(path)) == 0);
+	assert(strcmp(host, "homeassistant.local") == 0);
+	assert(port == 80);
+	assert(strcmp(path, "/") == 0);
+
+	/* Reject https, missing host, bad port, whitespace/injection */
+	assert(md_parse_http_url("https://example.com/hook", host, sizeof(host), &port, path, sizeof(path)) == -1);
+	assert(md_parse_http_url("http://:8123/x", host, sizeof(host), &port, path, sizeof(path)) == -1);
+	assert(md_parse_http_url("http://192.168.10.50:99999/x", host, sizeof(host), &port, path, sizeof(path)) == -1);
+	assert(md_parse_http_url("http://192.168.10.50/a b", host, sizeof(host), &port, path, sizeof(path)) == -1);
+	assert(md_parse_http_url("http://192.168.10.50/a\r\nX:1", host, sizeof(host), &port, path, sizeof(path)) == -1);
+	printf("[PASS] test_http_url_parser\n");
+}
+
 int main(void)
 {
 	test_sensitivity_mapping();
 	test_parse_and_popcount();
 	test_snap_name_validation();
 	test_mac_and_devices();
+	test_http_url_parser();
 	printf("All motion_math tests passed!\n");
 	return 0;
 }

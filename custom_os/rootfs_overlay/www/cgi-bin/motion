@@ -89,6 +89,15 @@ sanitize_devices()
   '
 }
 
+sanitize_webhook_url()
+{
+  local raw="$(printf '%s' "$1" | tr -cd 'A-Za-z0-9:/.?&=%_+-' | cut -c1-250)"
+  case "$raw" in
+    http://?*) echo "$raw" ;;
+    *) echo "" ;;
+  esac
+}
+
 # Handle fast JSON status & snapshot image serving before HTML header
 if [ "$REQUEST_METHOD" = "GET" ] && [ -n "$QUERY_STRING" ]; then
   parse_params
@@ -185,6 +194,7 @@ MD_PRESENCE_ENABLE="${MD_PRESENCE_ENABLE:-0}"
 MD_PRESENCE_TIMEOUT="${MD_PRESENCE_TIMEOUT:-5}"
 MD_PRESENCE_PRIVACY="${MD_PRESENCE_PRIVACY:-0}"
 MD_PRESENCE_DEVICES="${MD_PRESENCE_DEVICES}"
+MD_WEBHOOK_URL="${MD_WEBHOOK_URL}"
 EOF
   chmod 600 "$tmp"
   mv -f "$tmp" "$MOTION_CONF"
@@ -211,10 +221,27 @@ MD_PRESENCE_ENABLE="0"
 MD_PRESENCE_TIMEOUT="5"
 MD_PRESENCE_PRIVACY="0"
 MD_PRESENCE_DEVICES=""
+MD_WEBHOOK_URL=""
 [ -f "$MOTION_CONF" ] && . "$MOTION_CONF"
 
 if [ "$REQUEST_METHOD" = "POST" ]; then
   parse_params
+  if [ "$F_action" = "test_webhook" ]; then
+    echo "Content-Type: application/json"
+    echo "Cache-Control: no-store"
+    echo ""
+    if ! verify_csrf; then
+      echo '{"ok":false,"status":403,"error":"Invalid CSRF token"}'
+      exit 0
+    fi
+    TEST_URL="$(sanitize_webhook_url "$F_md_webhook_url")"
+    if [ -z "$TEST_URL" ]; then
+      echo '{"ok":false,"status":0,"error":"Enter a valid http:// URL first"}'
+      exit 0
+    fi
+    /usr/bin/fang-hwmon --test-webhook "$TEST_URL" 2>/dev/null || echo '{"ok":false,"status":0,"error":"Failed to run webhook test"}'
+    exit 0
+  fi
   if ! verify_csrf; then
     MSG_ERR="Invalid or expired security token (CSRF). Please reload and try again."
   else
@@ -231,6 +258,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         [ "$F_md_pres_privacy" = "1" ] && MD_PRESENCE_PRIVACY="1" || MD_PRESENCE_PRIVACY="0"
         MD_PRESENCE_TIMEOUT="$(clamp_int "$F_md_pres_timeout" 2 30 5)"
         MD_PRESENCE_DEVICES="$(sanitize_devices "$F_md_pres_devices")"
+        MD_WEBHOOK_URL="$(sanitize_webhook_url "$F_md_webhook_url")"
         save_motion_conf
         reload_hwmon
         redirect_motion "saved"
@@ -409,6 +437,15 @@ cat << EOF
           <label for="md_max_snapshots">Max Saved Snapshots (10&ndash;500)</label>
           <input type="number" id="md_max_snapshots" name="md_max_snapshots" min="10" max="500" value="${MD_MAX_SNAPSHOTS}">
           <div class="hint">Oldest snapshots are pruned automatically (~100 KB each).</div>
+        </div>
+
+        <div class="form-group">
+          <label for="md_webhook_url">HTTP Webhook URL (optional, LAN / Home Assistant)</label>
+          <div class="btn-row">
+            <input type="text" id="md_webhook_url" name="md_webhook_url" placeholder="http://192.168.10.50:8123/api/webhook/xiaofang_motion" value="$(html_escape "$MD_WEBHOOK_URL")" style="flex:1;min-width:180px;">
+            <button type="button" class="btn btn-sm" id="btn-test-webhook">Test Webhook</button>
+          </div>
+          <div class="hint" id="webhook-status">Sends JSON POST on motion (local <code>http://</code> only, 3 s timeout).</div>
         </div>
 
         <div class="btn-row" style="margin-top:0.85rem;">
@@ -592,6 +629,43 @@ cat << EOF
   document.getElementById('btn-save-zones').addEventListener('click', function() {
     isDirty = false;
     form.submit();
+  });
+
+  document.getElementById('btn-test-webhook').addEventListener('click', function() {
+    var btn = this;
+    var urlEl = document.getElementById('md_webhook_url');
+    var stEl = document.getElementById('webhook-status');
+    var csrfEl = form.querySelector('input[name="csrf"]');
+    var u = (urlEl.value || '').trim();
+    if (!u || u.indexOf('http://') !== 0) {
+      stEl.innerHTML = '<span style="color:var(--danger);">Enter a valid <code>http://</code> URL first.</span>';
+      return;
+    }
+    btn.disabled = true;
+    btn.textContent = 'Sending...';
+    stEl.textContent = 'Sending test JSON POST...';
+    var body = 'csrf=' + encodeURIComponent(csrfEl ? csrfEl.value : '') +
+               '&action=test_webhook&md_webhook_url=' + encodeURIComponent(u);
+    fetch('/cgi-bin/motion', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: body
+    })
+      .then(function(r) { return r.json(); })
+      .then(function(d) {
+        btn.disabled = false;
+        btn.textContent = 'Test Webhook';
+        if (d && d.ok) {
+          stEl.innerHTML = '<span style="color:var(--success);">&#10003; Delivered (HTTP ' + d.status + ')</span>';
+        } else {
+          stEl.innerHTML = '<span style="color:var(--danger);">&#10007; ' + ((d && d.error) || 'Failed') + '</span>';
+        }
+      })
+      .catch(function() {
+        btn.disabled = false;
+        btn.textContent = 'Test Webhook';
+        stEl.innerHTML = '<span style="color:var(--danger);">&#10007; Request failed</span>';
+      });
   });
 
   function parseHexWords(str) {

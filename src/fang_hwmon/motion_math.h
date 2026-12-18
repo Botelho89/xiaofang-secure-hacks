@@ -179,4 +179,60 @@ static inline int md_parse_devices(const char *spec,
 	return count;
 }
 
+/* Parse "http://host[:port][/path]" into host, port (default 80), and path (default "/").
+ * Rejects non-http schemes, whitespace, control chars, quotes, and invalid ports. */
+static inline int md_parse_http_url(const char *url,
+                                    char *host, size_t host_sz,
+                                    int *port,
+                                    char *path, size_t path_sz)
+{
+	if (!url || !host || !port || !path || host_sz < 2 || path_sz < 2) return -1;
+	if (strncmp(url, "http://", 7) != 0) return -1;
+
+	/* Reject whitespace, control chars, and quotes anywhere in URL */
+	for (const char *c = url; *c; c++) {
+		unsigned char uc = (unsigned char)*c;
+		if (uc <= 0x20 || uc >= 0x7f || uc == '"' || uc == '\'' || uc == '\\') {
+			return -1;
+		}
+	}
+
+	const char *p = url + 7;
+	const char *slash = strchr(p, '/');
+	const char *host_end = slash ? slash : (p + strlen(p));
+	const char *colon = NULL;
+	for (const char *c = p; c < host_end; c++) {
+		if (*c == ':') { colon = c; break; }
+	}
+
+	size_t hlen = (size_t)((colon ? colon : host_end) - p);
+	if (hlen == 0 || hlen >= host_sz) return -1;
+	memcpy(host, p, hlen);
+	host[hlen] = '\0';
+
+	int pnum = 80;
+	if (colon) {
+		const char *pp = colon + 1;
+		if (pp >= host_end) return -1;
+		pnum = 0;
+		for (const char *c = pp; c < host_end; c++) {
+			if (*c < '0' || *c > '9') return -1;
+			pnum = pnum * 10 + (*c - '0');
+			if (pnum > 65535) return -1;
+		}
+		if (pnum < 1) return -1;
+	}
+	*port = pnum;
+
+	if (slash) {
+		size_t plen = strlen(slash);
+		if (plen >= path_sz) return -1;
+		memcpy(path, slash, plen + 1);
+	} else {
+		path[0] = '/';
+		path[1] = '\0';
+	}
+	return 0;
+}
+
 #endif /* FANG_HWMON_MOTION_MATH_H */

@@ -21,6 +21,7 @@
 #include <linux/if_ether.h>
 #include <linux/if_packet.h>
 #include <net/if.h>
+#include <netdb.h>
 #include <netinet/in.h>
 #include <signal.h>
 #include <stdint.h>
@@ -618,6 +619,7 @@ struct md_runtime {
 	int      snap_blocks;
 	uint32_t snap_reports[MD_WORDS];
 	uint32_t snap_mask[MD_WORDS];
+	char     webhook_url[256];
 };
 
 /* ============================================================================
@@ -1195,6 +1197,17 @@ static void apply_md_from_conf(struct md_runtime *rt, const struct presence_runt
 		md_parse_words(mask_str, rt->mask);
 	}
 
+	rt->webhook_url[0] = '\0';
+	char wh_buf[256];
+	if (read_kv_file(MD_CONF_FILE, "MD_WEBHOOK_URL", wh_buf, sizeof(wh_buf)) == 0 &&
+	    wh_buf[0] != '\0') {
+		char h[128], p[192];
+		int port = 0;
+		if (md_parse_http_url(wh_buf, h, sizeof(h), &port, p, sizeof(p)) == 0) {
+			snprintf(rt->webhook_url, sizeof(rt->webhook_url), "%s", wh_buf);
+		}
+	}
+
 	/* Ensure hardware MD engine is enabled and configure channel 2 */
 	write_sysfs("/proc/isp/md/enable", "0x1\n");
 
@@ -1391,6 +1404,165 @@ static int copy_jpeg_atomic(const char *src, const char *dst)
 	return 0;
 }
 
+static void read_camera_hostname(char *out, size_t out_sz)
+{
+	snprintf(out, out_sz, "XiaoFang");
+	FILE *f = fopen("/etc/hostname", "r");
+	if (!f) return;
+	char buf[64];
+	if (fgets(buf, sizeof(buf), f)) {
+		buf[strcspn(buf, "\r\n")] = '\0';
+		size_t j = 0;
+		for (size_t i = 0; buf[i] && j + 1 < out_sz; i++) {
+			char c = buf[i];
+			if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') ||
+			    (c >= 'a' && c <= 'z') || c == '-' || c == '_') {
+				out[j++] = c;
+			}
+		}
+		if (j > 0) out[j] = '\0';
+	}
+	fclose(f);
+}
+
+/* Synchronous HTTP/1.1 POST JSON webhook with 3s connect/IO timeout.
+ * Returns HTTP status code (e.g. 200, 204) on success, or -1 on error. */
+static int send_http_webhook(const char *url, const char *event_name,
+                             int blocks, time_t ts, const char *snapshot)
+{
+	char host[128], path[192];
+	int port = 80;
+	if (md_parse_http_url(url, host, sizeof(host), &port, path, sizeof(path)) != 0) {
+		return -1;
+	}
+
+	char port_s[16];
+	snprintf(port_s, sizeof(port_s), "%d", port);
+
+	struct addrinfo hints, *res = NULL;
+	memset(&hints, 0, sizeof(hints));
+	hints.ai_family   = AF_INET;
+	hints.ai_socktype = SOCK_STREAM;
+	if (getaddrinfo(host, port_s, &hints, &res) != 0 || !res) {
+		return -1;
+	}
+
+	int fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
+	if (fd < 0) {
+		freeaddrinfo(res);
+		return -1;
+	}
+
+	struct timeval tv;
+	tv.tv_sec  = 3;
+	tv.tv_usec = 0;
+	setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+	setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+
+	if (connect(fd, res->ai_addr, res->ai_addrlen) != 0) {
+		close(fd);
+		freeaddrinfo(res);
+		return -1;
+	}
+	freeaddrinfo(res);
+
+	char cam[48];
+	read_camera_hostname(cam, sizeof(cam));
+
+	char body[256];
+	int blen = snprintf(body, sizeof(body),
+	                    "{\"event\":\"%s\",\"camera\":\"%s\",\"blocks\":%d,"
+	                    "\"timestamp\":%ld,\"snapshot\":\"%s\"}",
+	                    event_name ? event_name : "motion",
+	                    cam, blocks, (long)ts,
+	                    snapshot ? snapshot : "");
+
+	char req[768];
+	int rlen = snprintf(req, sizeof(req),
+	                    "POST %s HTTP/1.1\r\n"
+	                    "Host: %s:%d\r\n"
+	                    "User-Agent: XiaoFang-SecureOS/1.0\r\n"
+	                    "Content-Type: application/json\r\n"
+	                    "Content-Length: %d\r\n"
+	                    "Connection: close\r\n"
+	                    "\r\n%s",
+	                    path, host, port, blen, body);
+
+	ssize_t off = 0;
+	while (off < rlen) {
+		ssize_t w = send(fd, req + off, (size_t)(rlen - off), MSG_NOSIGNAL);
+		if (w <= 0) {
+			close(fd);
+			return -1;
+		}
+		off += w;
+	}
+
+	char resp[128];
+	ssize_t rn = recv(fd, resp, sizeof(resp) - 1, 0);
+	close(fd);
+	if (rn <= 0) return -1;
+	resp[rn] = '\0';
+
+	int code = -1;
+	if (sscanf(resp, "HTTP/%*d.%*d %d", &code) != 1) {
+		return -1;
+	}
+	return code;
+}
+
+/* Non-blocking double-fork webhook dispatch (0 zombies, never stalls 500ms loop). */
+static void fire_webhook_async(const char *url, const char *event_name,
+                               int blocks, time_t ts, const char *snapshot)
+{
+	if (!url || url[0] == '\0') return;
+	pid_t p1 = fork();
+	if (p1 < 0) return;
+	if (p1 == 0) {
+		pid_t p2 = fork();
+		if (p2 == 0) {
+			int code = send_http_webhook(url, event_name, blocks, ts, snapshot);
+			if (code >= 200 && code < 300) {
+				syslog(LOG_INFO, "Motion webhook delivered (HTTP %d)", code);
+			} else {
+				syslog(LOG_WARNING, "Motion webhook failed (status=%d)", code);
+			}
+			_exit(0);
+		}
+		_exit(0);
+	}
+	(void)waitpid(p1, NULL, 0);
+}
+
+static int run_test_webhook(const char *arg_url)
+{
+	char url[256] = "";
+	if (arg_url && arg_url[0] != '\0') {
+		snprintf(url, sizeof(url), "%s", arg_url);
+	} else {
+		read_kv_file(MD_CONF_FILE, "MD_WEBHOOK_URL", url, sizeof(url));
+	}
+	if (url[0] == '\0') {
+		printf("{\"ok\":false,\"status\":0,\"error\":\"No webhook URL configured\"}\n");
+		return 0;
+	}
+	char h[128], p[192];
+	int port = 0;
+	if (md_parse_http_url(url, h, sizeof(h), &port, p, sizeof(p)) != 0) {
+		printf("{\"ok\":false,\"status\":0,\"error\":\"Invalid URL (must start with http://)\"}\n");
+		return 0;
+	}
+	int code = send_http_webhook(url, "test", 0, time(NULL), "");
+	if (code >= 200 && code < 300) {
+		printf("{\"ok\":true,\"status\":%d}\n", code);
+	} else if (code > 0) {
+		printf("{\"ok\":false,\"status\":%d,\"error\":\"Server returned HTTP %d\"}\n", code, code);
+	} else {
+		printf("{\"ok\":false,\"status\":0,\"error\":\"Connection failed or timed out (3s)\"}\n");
+	}
+	return 0;
+}
+
 static void md_log_event(time_t ts, int blocks, const char *filename)
 {
 	struct tm tm_buf;
@@ -1456,8 +1628,10 @@ static void md_finish_snapshot(struct md_runtime *rt,
 		md_prune_snapshots(rt->max_snapshots);
 		md_log_event(rt->snap_ts, rt->snap_blocks, fname);
 		write_md_state(rt, pr, now);
+		fire_webhook_async(rt->webhook_url, "motion", rt->snap_blocks, rt->snap_ts, fname);
 	} else {
 		syslog(LOG_WARNING, "Motion: failed to save snapshot %s", dst);
+		fire_webhook_async(rt->webhook_url, "motion", rt->snap_blocks, rt->snap_ts, "");
 	}
 }
 
@@ -1513,6 +1687,7 @@ static void poll_motion(struct md_runtime *rt,
 			md_start_snapshot(rt, now, active);
 		} else if (!rt->save_snapshot) {
 			md_log_event(now, active, "");
+			fire_webhook_async(rt->webhook_url, "motion", active, now, "");
 		}
 	}
 
@@ -1532,8 +1707,10 @@ int main(int argc, char **argv)
 			return apply_osd_from_conf(NULL);
 		} else if (strcmp(argv[i], "--scan-lan") == 0) {
 			return run_lan_scan();
+		} else if (strcmp(argv[i], "--test-webhook") == 0) {
+			return run_test_webhook((i + 1 < argc) ? argv[i + 1] : NULL);
 		} else if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
-			printf("Usage: fang-hwmon [--no-ir | --apply-osd | --scan-lan]\n");
+			printf("Usage: fang-hwmon [--no-ir | --apply-osd | --scan-lan | --test-webhook [URL]]\n");
 			return 0;
 		}
 	}
