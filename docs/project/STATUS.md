@@ -2,7 +2,7 @@
 
 > **Read this first when resuming work.** It holds the current focus and the next steps. Every open item is in [BACKLOG.md](BACKLOG.md), and the history of findings is in [JOURNAL.md](JOURNAL.md). Update this page at the end of every work session (see the session protocol in [`AGENTS.md`](../../AGENTS.md)).
 
-**Last session:** 2026-12-17  
+**Last session:** 2026-12-18  
 **Target device:** Xiaomi XiaoFang 1S (Sonix SN98600 / SC2135 / RTL8188EUS)
 
 ---
@@ -11,13 +11,11 @@
 
 Make the project installable by other people with **factory-stock** cameras and ship ready-to-flash MicroSD images.
 
-## Last session (2026-12-17)
+## Last session (2026-12-18)
 
-* **HTTP Motion Webhook (`fang-hwmon` + `/cgi-bin/motion`, deployed live on `192.168.10.110`):** added non-blocking double-fork pure-C HTTP/1.1 JSON POST webhook (`MD_WEBHOOK_URL`, 3 s timeout, `test_http_url_parser` in `make test` **6/6**), `--test-webhook` CLI, and CSRF-protected **Test Webhook** UI button. Verified live end-to-end (`HTTP 200`, `{"event":"test","camera":"iSmartCam",...}`).
-* **Auto-Presence by Phone MAC (`fang-hwmon` + `/cgi-bin/motion`, deployed live on `192.168.10.110`):** implemented zero-fork raw `AF_PACKET` ARP + unicast mDNS (UDP 5353) presence engine in [`fang-hwmon`](../../src/fang_hwmon/main.c) (`50 KB` stripped ARMv5, `libc.so.0` only) supporting up to 6 trusted MACs, automatic `/24` IP-change discovery, configurable Away Timeout (`2–30 min` for Android Doze), optional Privacy Mode (also stops/restarts RTSP when Home/Away), and one-shot `fang-hwmon --scan-lan` (`1.59 s`, 5 LAN devices discovered live).
-* **Web UI security & performance (`65adea1`, `a3ad693`, `cf2e46b`, `048bf71`):** added per-snapshot trigger-block lightbox overlay (`/media/motion/events.idx`), sticky unsaved-changes bar + PRG `303` redirect, 15-minute idle session timeout (`SESSION_IDLE_TTL=900` with `no_touch` for background polling), and replaced the 550-fork gallery shell loop with a single `awk` pass + 12-item pagination + 2-at-a-time thumbnail queue (`20.36 s -> 1.56 s`).
-* **Verification:** `make test` **6/6 PASSED** (including `test_mac_and_devices`); full 7-tier `make hil_test` **53/53 (100.0%)** in `174.11 s`; MicroSD write telemetry measured at `21.5 MB` over `21h 37m` (~7.3 GB/year).
-* **Earlier session (2026-12-16):** shipped Hardware Motion Detection (`adf677a`), closed **TASK-001** (`c99f580`, real 8 GB MicroSD + LUKS/LVM guard), **TASK-007** (`e9305e3`, rootless `.img.gz`), and **TASK-013** (`f250cc4`).
+* **Motion Detection Anti-False-Positive Filters (`fang-hwmon` + `/cgi-bin/motion`, deployed live on `192.168.10.110`):** added 3 zero-CPU filters in [`motion_math.h`](../../src/fang_hwmon/motion_math.h) / [`main.c`](../../src/fang_hwmon/main.c) (`50 KB` stripped ARMv5, `libc.so.0` only): temporal persistence (`MD_MIN_TICKS=2` consecutive 500 ms ticks), 4-connected 16×12 spatial cluster BFS (`MD_CLUSTER_ONLY=1`), and global light/cloud flash rejection (`MD_MAX_FLASH_PCT=75`). Verified `make test` **6/6 PASSED** (added `test_cluster_and_flash`), 100% MD5 parity, and live JSON/UI controls on `192.168.10.110` without overwriting `/etc/motion.conf`.
+* **22-hour motion health audit (`192.168.10.110`):** `up 1 day, 20:16`, `fang-hwmon` `324 KB` RSS / `4` FDs, `snx_rtsp_server_auth` `1.8 MB` RSS / `8` FDs, `0` zombies, `27.2 MB` RAM available, `65/65` webhooks delivered (`HTTP 200`), zero IR-Cut false trigger on night transition (`17:15:00`), `/media/motion` capped at `50` JPEGs (`4.8 MB`) with `50`-line `events.idx`.
+* **Earlier session (2026-12-17):** shipped HTTP Motion Webhook (`12b34c3`), Auto-Presence by Phone MAC (`96a08ac`), Home Assistant Media Gallery guide (`efb1886`, `04f7e25`, `7563cf7`), 15-min idle session timeout (`cf2e46b`), gallery speedup (`048bf71`), and `make hil_test` **53/53 (100.0%)**.
 
 ## Next steps (in order)
 

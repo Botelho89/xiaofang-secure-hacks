@@ -274,3 +274,18 @@ Detailed write-ups live in the technical studies:
   * MicroSD wear audit on `192.168.10.110`: `21.5 MB` total writes over `21h 37m` (`~7.3 GB/year`, nearly all from motion snapshots; OS runtime logs/sessions/preview live in `tmpfs` RAM).
 * **Consequence:** Motion detection can now auto-disarm when trusted Android phones are on home Wi-Fi (with optional Privacy Mode to stop RTSP) and auto-arm when everyone leaves.
 * **Refs:** `src/fang_hwmon/main.c`, `src/fang_hwmon/motion_math.h`, `www/cgi-bin/motion`, `www/cgi-bin/func.cgi`.
+
+---
+
+## 2026-12-18 — Real-world motion false-positive patterns & 3 zero-CPU filters (`fang-hwmon`)
+
+* **Finding:** Auditing `/media/motion/events.idx` after 22 hours / 65 events at `MD_SENSITIVITY=20` revealed three distinct false-positive patterns even at low sensitivity:
+  1. **Global brightness/cloud/AE flash** (`07:56:04_b63.jpg`): 63 blocks (~93% of the monitored zone) lit simultaneously.
+  2. **Single-tick shadow/sunlight flicker** (`09:53`, `10:01`, `10:27`, `10:56`, `18:02`): nearly identical bitmasks firing on a single 500 ms poll with no continuity.
+  3. **Scattered isolated noise blocks** (`08:10`, `10:10`, `4–5` blocks): non-adjacent single blocks spread across the 16×12 grid.
+* **Evidence:**
+  * Health check prior to changes showed zero side effects from motion detection: `up 1 day, 20:16`, `fang-hwmon` `324 KB` RSS / `4` FDs, `snx_rtsp_server_auth` `1.8 MB` RSS / `8` FDs, `0` zombies, `65/65` webhooks `HTTP 200`, `50` JPEGs (`4.8 MB`) + `50` index lines, zero IR-Cut trigger at `17:15:00`.
+  * Added `md_monitored_blocks()`, `md_largest_cluster()` (4-connected BFS on 16×12 grid), and `md_is_global_flash()` in `src/fang_hwmon/motion_math.h`; integrated `MD_MIN_TICKS` (default `2`), `MD_CLUSTER_ONLY` (default `1`), and `MD_MAX_FLASH_PCT` (default `75`) in `fang-hwmon` and `/cgi-bin/motion`.
+  * `make test` **6/6 PASSED** (added `test_cluster_and_flash`); live deploy to `192.168.10.110` verified 100% MD5 parity, intact `/etc/motion.conf`, and new JSON telemetry/UI controls.
+* **Consequence:** Transient light flashes, single-tick flicker, and scattered noise are now filtered out on-device at zero extra CPU cost before capturing snapshots or firing webhooks.
+* **Refs:** `src/fang_hwmon/motion_math.h`, `src/fang_hwmon/main.c`, `www/cgi-bin/motion`, `tests/test_motion_math.c`.

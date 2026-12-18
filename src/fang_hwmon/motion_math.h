@@ -63,6 +63,71 @@ static inline int md_popcount_reports(const uint32_t reports[MD_WORDS],
 	return total;
 }
 
+/* Count monitored (unmasked) blocks in the 16x12 grid (0..192). */
+static inline int md_monitored_blocks(const uint32_t mask[MD_WORDS])
+{
+	int masked = 0;
+	for (int i = 0; i < MD_WORDS; i++) {
+		masked += __builtin_popcount(mask[i]);
+	}
+	return MD_GRID_BLOCKS - masked;
+}
+
+/* Find the largest 4-connected contiguous cluster of active unmasked blocks
+ * on the 16x12 grid. Filters out scattered single-block sensor noise. */
+static inline int md_largest_cluster(const uint32_t reports[MD_WORDS],
+                                     const uint32_t mask[MD_WORDS])
+{
+	uint8_t active[MD_GRID_BLOCKS];
+	uint8_t visited[MD_GRID_BLOCKS];
+	uint8_t queue[MD_GRID_BLOCKS];
+
+	int any = 0;
+	for (int i = 0; i < MD_GRID_BLOCKS; i++) {
+		uint32_t v = reports[i >> 5] & ~mask[i >> 5];
+		active[i] = (uint8_t)((v >> (i & 31)) & 1u);
+		visited[i] = 0;
+		any |= active[i];
+	}
+	if (!any) return 0;
+
+	int best = 0;
+	for (int i = 0; i < MD_GRID_BLOCKS; i++) {
+		if (!active[i] || visited[i]) continue;
+		int head = 0, tail = 0;
+		queue[tail++] = (uint8_t)i;
+		visited[i] = 1;
+
+		while (head < tail) {
+			int cur = queue[head++];
+			int r = cur / MD_GRID_COLS;
+			int c = cur % MD_GRID_COLS;
+			const int dr[4] = { -1, 1, 0, 0 };
+			const int dc[4] = { 0, 0, -1, 1 };
+			for (int d = 0; d < 4; d++) {
+				int nr = r + dr[d];
+				int nc = c + dc[d];
+				if (nr < 0 || nr >= MD_GRID_ROWS || nc < 0 || nc >= MD_GRID_COLS) continue;
+				int ni = nr * MD_GRID_COLS + nc;
+				if (active[ni] && !visited[ni]) {
+					visited[ni] = 1;
+					queue[tail++] = (uint8_t)ni;
+				}
+			}
+		}
+		if (tail > best) best = tail;
+	}
+	return best;
+}
+
+/* Reject sudden whole-scene brightness/AE/cloud flashes when >= max_pct% of
+ * monitored blocks light up simultaneously (only when monitored >= 8 blocks). */
+static inline int md_is_global_flash(int active_blocks, int monitored_blocks, int max_pct)
+{
+	if (max_pct <= 0 || max_pct >= 100 || monitored_blocks < 8) return 0;
+	return (active_blocks * 100 >= monitored_blocks * max_pct) ? 1 : 0;
+}
+
 /* Validate motion snapshot filename: YYYYMMDD_HHMMSS_bNNN.jpg */
 static inline int md_is_valid_snap_name(const char *name)
 {

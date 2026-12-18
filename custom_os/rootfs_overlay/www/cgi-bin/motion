@@ -186,6 +186,9 @@ save_motion_conf()
 MD_ENABLE="${MD_ENABLE:-0}"
 MD_SENSITIVITY="${MD_SENSITIVITY:-60}"
 MD_MIN_BLOCKS="${MD_MIN_BLOCKS:-4}"
+MD_MIN_TICKS="${MD_MIN_TICKS:-2}"
+MD_CLUSTER_ONLY="${MD_CLUSTER_ONLY:-1}"
+MD_MAX_FLASH_PCT="${MD_MAX_FLASH_PCT:-75}"
 MD_COOLDOWN="${MD_COOLDOWN:-15}"
 MD_SAVE_SNAPSHOT="${MD_SAVE_SNAPSHOT:-1}"
 MD_MAX_SNAPSHOTS="${MD_MAX_SNAPSHOTS:-50}"
@@ -213,6 +216,9 @@ reload_hwmon()
 MD_ENABLE="0"
 MD_SENSITIVITY="60"
 MD_MIN_BLOCKS="4"
+MD_MIN_TICKS="2"
+MD_CLUSTER_ONLY="1"
+MD_MAX_FLASH_PCT="75"
 MD_COOLDOWN="15"
 MD_SAVE_SNAPSHOT="1"
 MD_MAX_SNAPSHOTS="50"
@@ -251,6 +257,12 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         [ "$F_md_save_snapshot" = "1" ] && MD_SAVE_SNAPSHOT="1" || MD_SAVE_SNAPSHOT="0"
         MD_SENSITIVITY="$(clamp_int "$F_md_sensitivity" 1 100 60)"
         MD_MIN_BLOCKS="$(clamp_int "$F_md_min_blocks" 1 192 4)"
+        MD_MIN_TICKS="$(clamp_int "$F_md_min_ticks" 1 10 2)"
+        [ "$F_md_cluster_only" = "1" ] && MD_CLUSTER_ONLY="1" || MD_CLUSTER_ONLY="0"
+        MD_MAX_FLASH_PCT="$(clamp_int "$F_md_max_flash_pct" 0 95 75)"
+        if [ "$MD_MAX_FLASH_PCT" -gt 0 ] && [ "$MD_MAX_FLASH_PCT" -lt 50 ]; then
+          MD_MAX_FLASH_PCT="50"
+        fi
         MD_COOLDOWN="$(clamp_int "$F_md_cooldown" 5 300 15)"
         MD_MAX_SNAPSHOTS="$(clamp_int "$F_md_max_snapshots" 10 500 50)"
         MD_MASK="$(sanitize_mask "$F_md_mask")"
@@ -296,6 +308,7 @@ SNAP_SIZE="$(du -sh "$MOTION_DIR" 2>/dev/null | awk '{print $1}')"
 
 CHK_EN=""; [ "$MD_ENABLE" = "1" ] && CHK_EN="checked"
 CHK_SNAP=""; [ "$MD_SAVE_SNAPSHOT" = "1" ] && CHK_SNAP="checked"
+CHK_CLUSTER=""; [ "$MD_CLUSTER_ONLY" = "1" ] && CHK_CLUSTER="checked"
 CHK_PRES=""; [ "$MD_PRESENCE_ENABLE" = "1" ] && CHK_PRES="checked"
 CHK_PRIV=""; [ "$MD_PRESENCE_PRIVACY" = "1" ] && CHK_PRIV="checked"
 
@@ -424,6 +437,27 @@ cat << EOF
             <input type="number" id="md_cooldown" name="md_cooldown" min="5" max="300" value="${MD_COOLDOWN}">
             <div class="hint">Min gap between events.</div>
           </div>
+        </div>
+
+        <div class="grid grid-2">
+          <div class="form-group">
+            <label for="md_min_ticks">Persistence (ticks &times; 0.5s, 1&ndash;10)</label>
+            <input type="number" id="md_min_ticks" name="md_min_ticks" min="1" max="10" value="${MD_MIN_TICKS}">
+            <div class="hint">2 = 1.0 s continuous motion.</div>
+          </div>
+          <div class="form-group">
+            <label for="md_max_flash_pct">Global Flash Reject % (0 = off, 50&ndash;95)</label>
+            <input type="number" id="md_max_flash_pct" name="md_max_flash_pct" min="0" max="95" value="${MD_MAX_FLASH_PCT}">
+            <div class="hint">Ignore light/cloud flashes &ge; %.</div>
+          </div>
+        </div>
+
+        <div class="form-group" style="margin-top:0.2rem;">
+          <label style="display:flex;align-items:center;gap:0.55rem;cursor:pointer;">
+            <input type="checkbox" name="md_cluster_only" value="1" ${CHK_CLUSTER} style="width:auto;">
+            <span>Require contiguous cluster</span>
+          </label>
+          <div class="hint">Ignore scattered isolated noise blocks.</div>
         </div>
 
         <div class="form-group" style="margin-top:0.4rem;">
@@ -771,7 +805,13 @@ cat << EOF
         if (!d || !d.reports) return;
         document.getElementById('kpi-blocks').textContent = d.active_blocks;
         var sup = document.getElementById('kpi-suppressed');
-        sup.textContent = d.suppressed ? 'Paused (IR-Cut / config settle)' : ('HW thr 0x' + (d.threshold || 0).toString(16) + ' • live 1 Hz');
+        if (d.suppressed) {
+          sup.textContent = 'Paused (IR-Cut / config settle)';
+        } else if (d.flash_rejected === 1) {
+          sup.textContent = 'Global flash ignored (cluster ' + (d.largest_cluster || 0) + ')';
+        } else {
+          sup.textContent = 'cluster ' + (d.largest_cluster || 0) + ' • HW thr 0x' + (d.threshold || 0).toString(16) + ' • live 1 Hz';
+        }
         document.getElementById('kpi-events').textContent = (d.event_count || 0) + ' events since boot';
         if (d.last_event_ts && d.last_event_ts > 0) {
           document.getElementById('kpi-last').textContent = new Date(d.last_event_ts * 1000).toLocaleString();
@@ -797,7 +837,8 @@ cat << EOF
           if (window.updatePresenceBadges) window.updatePresenceBadges(d.presence);
         }
         var minB = parseInt(minBlocksEl.value, 10) || d.min_blocks || 4;
-        var alarm = d.active_blocks >= minB;
+        var score = d.cluster_only ? (d.largest_cluster || 0) : d.active_blocks;
+        var alarm = (d.flash_rejected !== 1) && (score >= minB);
         for (var i = 0; i < 192; i++) {
           var hot = ((d.reports[i >> 5] >>> (i & 31)) & 1) && !getCellMask(i);
           cells[i].classList.toggle('hot', !!hot);

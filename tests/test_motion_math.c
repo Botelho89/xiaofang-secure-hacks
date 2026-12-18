@@ -115,6 +115,37 @@ static void test_http_url_parser(void)
 	printf("[PASS] test_http_url_parser\n");
 }
 
+static void test_cluster_and_flash(void)
+{
+	uint32_t rep[MD_WORDS] = {0, 0, 0, 0, 0, 0};
+	uint32_t mask[MD_WORDS] = {0, 0, 0, 0, 0, 0};
+
+	/* 4 scattered isolated blocks -> popcount=4, largest_cluster=1 */
+	rep[0] = (1u << 0) | (1u << 5);   /* row 0 cols 0, 5 */
+	rep[1] = (1u << 10);              /* row 2 col 10 */
+	rep[3] = (1u << 20);              /* row 7 col 4 */
+	assert(md_popcount_reports(rep, mask) == 4);
+	assert(md_largest_cluster(rep, mask) == 1);
+
+	/* 2x2 contiguous block at row 0..1, cols 2..3 -> cluster=4 */
+	memset(rep, 0, sizeof(rep));
+	rep[0] = (1u << 2) | (1u << 3) | (1u << 18) | (1u << 19);
+	assert(md_popcount_reports(rep, mask) == 4);
+	assert(md_largest_cluster(rep, mask) == 4);
+
+	/* Masking out one corner splits/shrinks cluster to 3 */
+	mask[0] = (1u << 2);
+	assert(md_largest_cluster(rep, mask) == 3);
+	assert(md_monitored_blocks(mask) == 191);
+
+	/* Real room flash case: 63 of 68 monitored blocks -> 92% >= 75% => flash */
+	assert(md_is_global_flash(63, 68, 75) == 1);
+	assert(md_is_global_flash(20, 68, 75) == 0);
+	assert(md_is_global_flash(63, 68, 0) == 0); /* disabled */
+	assert(md_is_global_flash(6, 6, 75) == 0);  /* tiny zone (<8) never flash-rejected */
+	printf("[PASS] test_cluster_and_flash\n");
+}
+
 int main(void)
 {
 	test_sensitivity_mapping();
@@ -122,6 +153,7 @@ int main(void)
 	test_snap_name_validation();
 	test_mac_and_devices();
 	test_http_url_parser();
+	test_cluster_and_flash();
 	printf("All motion_math tests passed!\n");
 	return 0;
 }

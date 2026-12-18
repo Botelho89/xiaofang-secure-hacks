@@ -600,12 +600,18 @@ struct md_runtime {
 	int      sensitivity;
 	int      threshold;
 	int      min_blocks;
+	int      min_ticks;
+	int      cluster_only;
+	int      max_flash_pct;
 	int      cooldown;
 	int      save_snapshot;
 	int      max_snapshots;
 	uint32_t mask[MD_WORDS];
 	uint32_t last_reports[MD_WORDS];
 	int      last_active_blocks;
+	int      last_largest_cluster;
+	int      streak_ticks;
+	int      last_flash_rejected;
 	time_t   suppress_until;
 	time_t   last_trigger;
 	time_t   last_state_write;
@@ -960,14 +966,18 @@ static void write_md_state(const struct md_runtime *rt,
 	}
 
 	fprintf(f,
-	        "{\"enabled\":%d,\"effective_enabled\":%d,\"active_blocks\":%d,\"min_blocks\":%d,"
+	        "{\"enabled\":%d,\"effective_enabled\":%d,\"active_blocks\":%d,\"largest_cluster\":%d,"
+	        "\"min_blocks\":%d,\"min_ticks\":%d,\"streak_ticks\":%d,"
+	        "\"cluster_only\":%d,\"max_flash_pct\":%d,\"flash_rejected\":%d,"
 	        "\"threshold\":%d,\"sensitivity\":%d,\"cooldown\":%d,"
 	        "\"suppressed\":%d,\"event_count\":%u,"
 	        "\"last_event_ts\":%ld,\"last_event_file\":\"%s\","
 	        "\"reports\":[%u,%u,%u,%u,%u,%u],"
 	        "\"mask\":[%u,%u,%u,%u,%u,%u],"
 	        "\"presence\":{\"enable\":%d,\"state\":\"%s\",\"privacy\":%d,\"timeout\":%d,\"devices\":[",
-	        rt->enabled, eff_en, rt->last_active_blocks, rt->min_blocks,
+	        rt->enabled, eff_en, rt->last_active_blocks, rt->last_largest_cluster,
+	        rt->min_blocks, rt->min_ticks, rt->streak_ticks,
+	        rt->cluster_only, rt->max_flash_pct, rt->last_flash_rejected,
 	        rt->threshold, rt->sensitivity, rt->cooldown,
 	        suppressed, rt->event_count,
 	        (long)rt->last_trigger, rt->last_event_file,
@@ -1187,6 +1197,11 @@ static void apply_md_from_conf(struct md_runtime *rt, const struct presence_runt
 	rt->sensitivity   = read_md_conf_int("MD_SENSITIVITY", 60, 1, 100);
 	rt->threshold     = md_sensitivity_to_threshold(rt->sensitivity);
 	rt->min_blocks    = read_md_conf_int("MD_MIN_BLOCKS", 4, 1, MD_GRID_BLOCKS);
+	rt->min_ticks     = read_md_conf_int("MD_MIN_TICKS", 2, 1, 10);
+	rt->cluster_only  = read_md_conf_int("MD_CLUSTER_ONLY", 1, 0, 1);
+	rt->max_flash_pct = read_md_conf_int("MD_MAX_FLASH_PCT", 75, 0, 95);
+	rt->streak_ticks  = 0;
+	rt->last_flash_rejected = 0;
 	rt->cooldown      = read_md_conf_int("MD_COOLDOWN", 15, 5, 300);
 	rt->save_snapshot = read_md_conf_int("MD_SAVE_SNAPSHOT", 1, 0, 1);
 	rt->max_snapshots = read_md_conf_int("MD_MAX_SNAPSHOTS", 50, 10, 500);
@@ -1231,9 +1246,10 @@ static void apply_md_from_conf(struct md_runtime *rt, const struct presence_runt
 	write_md_state(rt, pr, time(NULL));
 
 	syslog(LOG_INFO,
-	       "Motion: %s (sens=%d thr=0x%x min_blocks=%d cooldown=%ds snap=%d max=%d)",
+	       "Motion: %s (sens=%d thr=0x%x min_blocks=%d min_ticks=%d cluster=%d flash=%d%% cooldown=%ds snap=%d max=%d)",
 	       rt->enabled ? "enabled" : "disabled",
 	       rt->sensitivity, rt->threshold, rt->min_blocks,
+	       rt->min_ticks, rt->cluster_only, rt->max_flash_pct,
 	       rt->cooldown, rt->save_snapshot, rt->max_snapshots);
 }
 
@@ -1667,21 +1683,41 @@ static void poll_motion(struct md_runtime *rt,
 	}
 
 	int active = md_popcount_reports(reports, rt->mask);
+	int cluster = md_largest_cluster(reports, rt->mask);
+	int monitored = md_monitored_blocks(rt->mask);
+	int is_flash = md_is_global_flash(active, monitored, rt->max_flash_pct);
+	int score = rt->cluster_only ? cluster : active;
+
 	int changed = (active != rt->last_active_blocks) ||
+	              (cluster != rt->last_largest_cluster) ||
+	              (is_flash != rt->last_flash_rejected) ||
 	              (memcmp(reports, rt->last_reports, sizeof(reports)) != 0);
 	rt->last_active_blocks = active;
+	rt->last_largest_cluster = cluster;
+	rt->last_flash_rejected = is_flash;
 	memcpy(rt->last_reports, reports, sizeof(reports));
+
+	if (eff_en && now >= rt->suppress_until) {
+		if (!is_flash && score >= rt->min_blocks) {
+			rt->streak_ticks++;
+		} else {
+			rt->streak_ticks = 0;
+		}
+	} else {
+		rt->streak_ticks = 0;
+	}
 
 	int triggered = 0;
 	if (eff_en &&
 	    now >= rt->suppress_until &&
-	    active >= rt->min_blocks &&
+	    rt->streak_ticks >= rt->min_ticks &&
 	    (rt->last_trigger == 0 || (now - rt->last_trigger) >= rt->cooldown)) {
 		triggered = 1;
+		rt->streak_ticks = 0;
 		rt->last_trigger = now;
 		rt->event_count++;
-		syslog(LOG_INFO, "Motion detected: %d blocks (min=%d, thr=0x%x)",
-		       active, rt->min_blocks, rt->threshold);
+		syslog(LOG_INFO, "Motion detected: %d blocks (cluster=%d, min=%d, ticks=%d, thr=0x%x)",
+		       active, cluster, rt->min_blocks, rt->min_ticks, rt->threshold);
 
 		if (rt->save_snapshot && !rt->snap_pending) {
 			md_start_snapshot(rt, now, active);
