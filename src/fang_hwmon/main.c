@@ -938,6 +938,34 @@ static int read_kv_file(const char *path, const char *key, char *out, size_t out
 	return found;
 }
 
+static int read_camera_conf_int(const char *key, int def_val, int min_val, int max_val)
+{
+	char buf[32];
+	if (read_kv_file(CONF_FILE, key, buf, sizeof(buf)) != 0 || buf[0] == '\0') {
+		return def_val;
+	}
+	int v = atoi(buf);
+	if (v < min_val) v = min_val;
+	if (v > max_val) v = max_val;
+	return v;
+}
+
+static int read_ae_gain(void)
+{
+	FILE *f = fopen("/proc/isp/ae/gain", "r");
+	if (!f) return -1;
+	char buf[32];
+	if (!fgets(buf, sizeof(buf), f)) {
+		fclose(f);
+		return -1;
+	}
+	fclose(f);
+	char *end = NULL;
+	long val = strtol(buf, &end, 0);
+	if (end == buf || val < 0) return -1;
+	return (int)val;
+}
+
 static int read_md_conf_int(const char *key, int def_val, int min_val, int max_val)
 {
 	char buf[32];
@@ -1773,7 +1801,13 @@ int main(int argc, char **argv)
 	int tick = 0;
 	enum ir_state ir_cur = IR_STATE_UNKNOWN;
 	int ir_target_ldr = -1;
+	int ir_target_state = -1;
 	int ir_debounce = 0;
+	int ir_night_gain = read_camera_conf_int("IR_NIGHT_GAIN", IR_NIGHT_GAIN_DEF, 500, 6100);
+	int ir_day_gain   = read_camera_conf_int("IR_DAY_GAIN", IR_DAY_GAIN_DEF, 200, 5500);
+	if (ir_day_gain > ir_night_gain - 300) ir_day_gain = ir_night_gain - 300;
+	time_t ir_last_gain_day_ts = 0;
+	time_t ir_gain_exit_lock_until = 0;
 	struct osd_runtime osd_rt;
 	apply_osd_from_conf(&osd_rt);
 	struct presence_runtime pres_rt;
@@ -1791,6 +1825,9 @@ int main(int argc, char **argv)
 		if (g_reload) {
 			g_reload = 0;
 			do_reload = 1;
+			ir_night_gain = read_camera_conf_int("IR_NIGHT_GAIN", IR_NIGHT_GAIN_DEF, 500, 6100);
+			ir_day_gain   = read_camera_conf_int("IR_DAY_GAIN", IR_DAY_GAIN_DEF, 200, 5500);
+			if (ir_day_gain > ir_night_gain - 300) ir_day_gain = ir_night_gain - 300;
 			apply_osd_from_conf(&osd_rt);
 			apply_presence_from_conf(&pres_rt);
 			apply_md_from_conf(&md_rt, &pres_rt);
@@ -1839,8 +1876,8 @@ int main(int argc, char **argv)
 					ir_cur = IR_STATE_FORCE_NIGHT;
 				}
 				ir_debounce = 0;
-			} else {
-				/* Automatic mode (IR_MODE=auto) */
+			} else if (strcmp(ir_mode, "ldr") == 0) {
+				/* Legacy pure-LDR automatic mode (IR_MODE=ldr) */
 				int ldr = read_ldr_value();
 				if (ldr == 0 || ldr == 1) {
 					enum ir_state ldr_state = (ldr == 1) ? IR_STATE_DAY : IR_STATE_NIGHT;
@@ -1868,6 +1905,67 @@ int main(int argc, char **argv)
 						}
 					} else {
 						ir_debounce = 0;
+					}
+				}
+			} else {
+				/* Smart Auto mode (IR_MODE=auto): ISP AE gain + LDR with hysteresis */
+				time_t now = time(NULL);
+				int ldr = read_ldr_value();
+				int ae_gain = read_ae_gain();
+				if (ir_cur == IR_STATE_UNKNOWN ||
+				    ir_cur == IR_STATE_FORCE_DAY ||
+				    ir_cur == IR_STATE_FORCE_NIGHT) {
+					int init_day = (ae_gain >= 0) ? (ae_gain < ir_night_gain) : (ldr == 1);
+					ir_cur = init_day ? IR_STATE_DAY : IR_STATE_NIGHT;
+					ir_debounce = 0;
+					ir_target_state = -1;
+					if (ir_cur == IR_STATE_DAY) apply_day_profile();
+					else apply_night_profile();
+					md_rt.suppress_until = now + MD_IR_SUPPRESS_SEC;
+					syslog(LOG_INFO, "IR-Control: Smart Auto init -> %s (gain=%d, ldr=%d, night>=%d, day<=%d)",
+					       init_day ? "DAY" : "NIGHT", ae_gain, ldr, ir_night_gain, ir_day_gain);
+				} else {
+					int is_night = (ir_cur == IR_STATE_NIGHT);
+					int blocked = (now < ir_gain_exit_lock_until) ? 1 : 0;
+					int want_day = md_eval_smart_ir_target(is_night, ldr, ae_gain,
+					                                       ir_night_gain, ir_day_gain, blocked);
+					enum ir_state target = (want_day == 1) ? IR_STATE_DAY :
+					                       (want_day == 0) ? IR_STATE_NIGHT : ir_cur;
+					if (target != ir_cur) {
+						if ((int)target == ir_target_state) {
+							ir_debounce++;
+							if (ir_debounce >= 3) {
+								ir_cur = target;
+								ir_debounce = 0;
+								ir_target_state = -1;
+								md_rt.suppress_until = now + MD_IR_SUPPRESS_SEC;
+								if (ir_cur == IR_STATE_DAY) {
+									apply_day_profile();
+									syslog(LOG_INFO, "IR-Control: Smart Auto -> DAY (gain=%d, ldr=%d)",
+									       ae_gain, ldr);
+									if (ldr != 1) {
+										ir_last_gain_day_ts = now;
+									}
+								} else {
+									apply_night_profile();
+									if (ir_last_gain_day_ts > 0 && (now - ir_last_gain_day_ts) <= 20) {
+										ir_gain_exit_lock_until = now + 300;
+										syslog(LOG_WARNING,
+										       "IR-Control: bounced back to NIGHT in %lds (gain=%d) -> locking gain-exit for 5m",
+										       (long)(now - ir_last_gain_day_ts), ae_gain);
+									} else {
+										syslog(LOG_INFO, "IR-Control: Smart Auto -> NIGHT (gain=%d, ldr=%d)",
+										       ae_gain, ldr);
+									}
+								}
+							}
+						} else {
+							ir_target_state = (int)target;
+							ir_debounce = 1;
+						}
+					} else {
+						ir_debounce = 0;
+						ir_target_state = -1;
 					}
 				}
 			}

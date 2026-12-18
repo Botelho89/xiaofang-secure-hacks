@@ -23,6 +23,8 @@ RTSP_AUTH_ENABLED="${RTSP_AUTH_ENABLED:-0}"
 RTSP_USER="${RTSP_USER:-admin}"
 RTSP_PASS="${RTSP_PASS}"
 IR_MODE="${IR_MODE:-auto}"
+IR_NIGHT_GAIN="${IR_NIGHT_GAIN:-4500}"
+IR_DAY_GAIN="${IR_DAY_GAIN:-3400}"
 ISP_FLIP="${ISP_FLIP:-0x0}"
 ISP_HZ="${ISP_HZ:-0x3c}"
 ISP_OSD="${ISP_OSD:-0x0}"
@@ -102,8 +104,22 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
           0x0|0x1|0x2|0x3) ISP_FLIP="$F_flip" ;;
         esac
         case "$F_ir_mode" in
-          auto|day|night) IR_MODE="$F_ir_mode" ;;
+          auto|ldr|day|night) IR_MODE="$F_ir_mode" ;;
         esac
+        val="$(printf '%s' "$F_ir_night_gain" | sed 's/[^0-9]//g')"
+        if [ -n "$val" ]; then
+          [ "$val" -lt 500 ] && val=500
+          [ "$val" -gt 6100 ] && val=6100
+          IR_NIGHT_GAIN="$val"
+        fi
+        val="$(printf '%s' "$F_ir_day_gain" | sed 's/[^0-9]//g')"
+        if [ -n "$val" ]; then
+          [ "$val" -lt 200 ] && val=200
+          [ "$val" -gt 5500 ] && val=5500
+          IR_DAY_GAIN="$val"
+        fi
+        max_day=$(( ${IR_NIGHT_GAIN:-4500} - 300 ))
+        [ "${IR_DAY_GAIN:-3400}" -gt "$max_day" ] && IR_DAY_GAIN="$max_day"
         if [ "$F_hz" = "0x32" ]; then ISP_HZ="0x32"; else ISP_HZ="0x3c"; fi
         if [ -n "$F_osd" ]; then ISP_OSD="0x1"; else ISP_OSD="0x0"; fi
         if [ -n "$F_osd_tz" ]; then ISP_OSD_TZ="1"; else ISP_OSD_TZ="0"; fi
@@ -203,6 +219,10 @@ else
   LDR_STR="🌙 Night (Infrared Active)"
   LDR_BADGE_CLASS="badge-warn"
 fi
+AE_GAIN_RAW="$(cat /proc/isp/ae/gain 2>/dev/null)"
+AE_GAIN_DEC="$(printf '%d' "${AE_GAIN_RAW:-0}" 2>/dev/null || echo 0)"
+AE_FPS="$(cat /proc/isp/ae/fps 2>/dev/null || echo "-")"
+AE_STR="AE Gain: ${AE_GAIN_DEC} (FPS: ${AE_FPS})"
 
 CAM_IP="$(ifconfig wlan0 2>/dev/null | grep 'inet addr:' | cut -d: -f2 | awk '{print $1}')"
 [ -z "$CAM_IP" ] && CAM_IP="$SERVER_ADDR"
@@ -235,6 +255,7 @@ cat << EOF
     <div class="card-title">Camera Preview</div>
     <div class="header-actions">
       <span class="badge ${LDR_BADGE_CLASS}">${LDR_STR}</span>
+      <span class="badge badge-muted">${AE_STR}</span>
       <span class="badge badge-muted">Sensor SC2135</span>
       <button type="button" class="btn btn-sm btn-secondary" onclick="refreshPreview(this)">🔄 Refresh Preview</button>
     </div>
@@ -456,11 +477,12 @@ cat << EOF
       <div>
         <label for="ir_mode">Night Vision (IR-Cut &amp; IR LEDs)</label>
         <select id="ir_mode" name="ir_mode">
-          <option value="auto" $( [ "${IR_MODE:-auto}" = "auto" ] && echo "selected" )>Automatic (LDR Sensor with Smart Transition)</option>
+          <option value="auto" $( [ "${IR_MODE:-auto}" = "auto" ] && echo "selected" )>Smart Auto (ISP Exposure + LDR &mdash; Recommended)</option>
+          <option value="ldr" $( [ "$IR_MODE" = "ldr" ] && echo "selected" )>Legacy Auto (LDR Sensor Only)</option>
           <option value="day" $( [ "$IR_MODE" = "day" ] && echo "selected" )>Force Day (IR Filter closed, LEDs OFF, Color)</option>
           <option value="night" $( [ "$IR_MODE" = "night" ] && echo "selected" )>Force Night (IR Filter open, LEDs ON, B&amp;W)</option>
         </select>
-        <div style="font-size:0.75rem;color:var(--text-muted);margin-top:0.3rem;">(Default: Automatic)</div>
+        <div style="font-size:0.75rem;color:var(--text-muted);margin-top:0.3rem;">(Default: Smart Auto)</div>
       </div>
 
       <div>
@@ -481,6 +503,19 @@ cat << EOF
           <option value="0x32" $( [ "$ISP_HZ" = "0x32" ] && echo "selected" )>50 Hz (Europe &amp; Asia)</option>
         </select>
         <div style="font-size:0.75rem;color:var(--text-muted);margin-top:0.3rem;">(Default: 60 Hz)</div>
+      </div>
+    </div>
+
+    <div class="form-row" style="margin-top:0.9rem;">
+      <div>
+        <label for="ir_night_gain">Enter Night Gain (500&ndash;6100)</label>
+        <input type="number" id="ir_night_gain" name="ir_night_gain" min="500" max="6100" value="${IR_NIGHT_GAIN:-4500}">
+        <div style="font-size:0.75rem;color:var(--text-muted);margin-top:0.3rem;">Switches Day &rarr; Night when AE Gain &ge; value (6 s). Current: <strong>${AE_GAIN_DEC}</strong>.</div>
+      </div>
+      <div>
+        <label for="ir_day_gain">Exit Night Gain (200&ndash;5500)</label>
+        <input type="number" id="ir_day_gain" name="ir_day_gain" min="200" max="5500" value="${IR_DAY_GAIN:-3400}">
+        <div style="font-size:0.75rem;color:var(--text-muted);margin-top:0.3rem;">Switches Night &rarr; Day when AE Gain &le; value (or LDR=1). Kept &ge;300 below Enter Gain.</div>
       </div>
     </div>
 

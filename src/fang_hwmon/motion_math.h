@@ -14,6 +14,9 @@
 #define MD_THRESH_MIN 0x10 /* 16: highest sensitivity (100) */
 #define MD_THRESH_MAX 0xa0 /* 160: lowest sensitivity (1)   */
 
+#define IR_NIGHT_GAIN_DEF 4500 /* calibrated: light ON=2896, OFF=6144 */
+#define IR_DAY_GAIN_DEF   3400
+
 #define PRESENCE_MAX_DEVS  6
 #define PRESENCE_LABEL_LEN 24
 
@@ -296,6 +299,27 @@ static inline int md_parse_http_url(const char *url,
 	} else {
 		path[0] = '/';
 		path[1] = '\0';
+	}
+	return 0;
+}
+
+/* Evaluate Smart Auto Day/Night target from ISP AE gain and hardware LDR.
+ * Returns: 1 = Day, 0 = Night, -1 = hold current state (deadband / unavailable). */
+static inline int md_eval_smart_ir_target(int is_night, int ldr, int ae_gain,
+                                          int night_gain, int day_gain,
+                                          int gain_exit_blocked)
+{
+	if (ae_gain < 0) {
+		return (ldr == 1) ? 1 : ((ldr == 0) ? 0 : -1);
+	}
+	if (!is_night) {
+		return (ae_gain >= night_gain) ? 0 : 1;
+	}
+	if (ldr == 1) {
+		return 1;
+	}
+	if (!gain_exit_blocked && ae_gain <= day_gain) {
+		return 1;
 	}
 	return 0;
 }

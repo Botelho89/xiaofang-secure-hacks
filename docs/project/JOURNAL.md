@@ -289,3 +289,19 @@ Detailed write-ups live in the technical studies:
   * `make test` **6/6 PASSED** (added `test_cluster_and_flash`); live deploy to `192.168.10.110` verified 100% MD5 parity, intact `/etc/motion.conf`, and new JSON telemetry/UI controls.
 * **Consequence:** Transient light flashes, single-tick flicker, and scattered noise are now filtered out on-device at zero extra CPU cost before capturing snapshots or firing webhooks.
 * **Refs:** `src/fang_hwmon/motion_math.h`, `src/fang_hwmon/main.c`, `www/cgi-bin/motion`, `tests/test_motion_math.c`.
+
+---
+
+## 2026-12-18 — Smart Auto Day/Night switching via ISP AE `gain` + LDR hysteresis (`fang-hwmon`)
+
+* **Finding:** The XiaoFang 1S hardware LDR pin (`gpio_aud read 2`) is binary (`0`/`1`) and recessed behind the housing, making it largely blind to indoor LED room lighting — it remained `0` both with room lights ON and OFF, causing premature Night transitions (e.g., `17:15:00`) and keeping the camera stuck in B&W Night mode with lights on. The ISP continuous exposure register `/proc/isp/ae/gain` cleanly separates the two states.
+* **Evidence:**
+  * Live measurements on `192.168.10.110` (both `LDR=0`):
+    * Room light ON (in Night mode): `gain=0xb50` (`2896`), `exp_time=0x65b99`, `absy=27`, `fps=24`.
+    * Room light OFF: `gain=0x1800` (`6144`), `exp_time=0xf423c`, `absy=0`, `fps=10`.
+  * Added `md_eval_smart_ir_target()` (`IR_NIGHT_GAIN_DEF=4500`, `IR_DAY_GAIN_DEF=3400`) in `src/fang_hwmon/motion_math.h` and unit test `test_smart_ir_eval()`.
+  * Integrated into `fang-hwmon` (`IR_MODE=auto` = Smart Auto, `IR_MODE=ldr` = legacy pure-LDR) with 6 s debounce (3× 2 s ticks), `>=300` hysteresis gap, and a 5-min anti-oscillation lockout if a gain-triggered Night→Day switch bounces back to Night within 20 s (e.g., IR LED self-reflection).
+  * Exposed `Smart Auto`, `Legacy Auto (LDR)`, `IR_NIGHT_GAIN`, `IR_DAY_GAIN`, and live `AE Gain` / `FPS` badge on `/cgi-bin/camera`.
+  * Verified `make test` **6/6 PASSED**, 100% MD5 parity on `192.168.10.110`, `Smart Auto init -> NIGHT (gain=6144, ldr=0, night>=4500, day<=3400)` in `logread`, and live UI badge `AE Gain: 6144 (FPS: 10)`.
+* **Consequence:** Indoor LED lighting now cleanly holds/exits Day Mode while dark rooms transition reliably to Night Mode without solenoid clicking.
+* **Refs:** `src/fang_hwmon/motion_math.h`, `src/fang_hwmon/main.c`, `www/cgi-bin/camera`, `tests/test_motion_math.c`.

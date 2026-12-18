@@ -146,6 +146,34 @@ static void test_cluster_and_flash(void)
 	printf("[PASS] test_cluster_and_flash\n");
 }
 
+static void test_smart_ir_eval(void)
+{
+	const int NG = IR_NIGHT_GAIN_DEF; /* 4500 */
+	const int DG = IR_DAY_GAIN_DEF;   /* 3400 */
+
+	/* Room light ON (ldr=0, gain=2896): stays Day, exits Night unless blocked */
+	assert(md_eval_smart_ir_target(0, 0, 2896, NG, DG, 0) == 1);
+	assert(md_eval_smart_ir_target(1, 0, 2896, NG, DG, 0) == 1);
+	assert(md_eval_smart_ir_target(1, 0, 2896, NG, DG, 1) == 0);
+
+	/* Room light OFF (ldr=0, gain=6144): enters Night, stays Night */
+	assert(md_eval_smart_ir_target(0, 0, 6144, NG, DG, 0) == 0);
+	assert(md_eval_smart_ir_target(1, 0, 6144, NG, DG, 0) == 0);
+
+	/* Hysteresis deadband (ldr=0, gain=4000): holds current state */
+	assert(md_eval_smart_ir_target(0, 0, 4000, NG, DG, 0) == 1);
+	assert(md_eval_smart_ir_target(1, 0, 4000, NG, DG, 0) == 0);
+
+	/* Strong daylight (ldr=1) always exits Night even if gain-exit is locked */
+	assert(md_eval_smart_ir_target(1, 1, 5000, NG, DG, 1) == 1);
+
+	/* Fallback when AE gain is unavailable (< 0) */
+	assert(md_eval_smart_ir_target(0, 1, -1, NG, DG, 0) == 1);
+	assert(md_eval_smart_ir_target(0, 0, -1, NG, DG, 0) == 0);
+	assert(md_eval_smart_ir_target(0, -1, -1, NG, DG, 0) == -1);
+	printf("[PASS] test_smart_ir_eval\n");
+}
+
 int main(void)
 {
 	test_sensitivity_mapping();
@@ -154,6 +182,7 @@ int main(void)
 	test_mac_and_devices();
 	test_http_url_parser();
 	test_cluster_and_flash();
+	test_smart_ir_eval();
 	printf("All motion_math tests passed!\n");
 	return 0;
 }
