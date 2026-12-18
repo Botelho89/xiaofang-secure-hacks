@@ -52,35 +52,46 @@ This automation listens for the camera's local HTTP webhook and immediately send
 ```yaml
 alias: Motion Alert - XiaoFang
 description: Send a push notification with a snapshot when XiaoFang detects motion
-trigger:
-  - platform: webhook
+triggers:
+  - trigger: webhook
     webhook_id: xiaofang_motion_secret_123
     allowed_methods:
       - POST
     local_only: true
-condition: []
-action:
-  - service: notify.mobile_app_your_phone
+conditions: []
+actions:
+  - action: camera.snapshot
+    target:
+      entity_id: camera.xiaofang   # replace with your camera's actual entity_id
     data:
-      title: "Motion detected ({{ trigger.json.camera }})"
-      message: "Event: {{ trigger.json.event }} ({{ trigger.json.blocks }} active blocks)"
+      filename: /config/www/xiaofang_last.jpg
+  - action: notify.mobile_app_your_phone   # replace with your phone's notify action
+    data:
+      title: >-
+        Motion detected ({{ trigger.json.camera if trigger is defined and trigger.json is defined else 'XiaoFang' }})
+      message: >-
+        Event: {{ trigger.json.event if trigger is defined and trigger.json is defined else 'manual' }}
+        ({{ trigger.json.blocks if trigger is defined and trigger.json is defined else 0 }} active blocks)
       data:
-        image: /api/camera_proxy/camera.xiaofang
+        image: /local/xiaofang_last.jpg
         priority: high
         ttl: 0
 mode: single
 ```
 
+> [!NOTE]
+> In Home Assistant, `/local/` automatically maps to `/config/www/`. Using `camera.snapshot` with a single filename freezes the exact moment of motion and overwrites the same ~110 KB file so it never fills your disk. If `/config/www` does not exist yet, create it or omit `camera.snapshot` and use `image: /api/camera_proxy/<your_camera_entity_id>`.
+
 ### Optional: notify multiple phones
 
-Add a second `notify.mobile_app_...` step under `action:`, or create a Notification Group in Home Assistant so both phones receive the alert.
+Add a second `notify.mobile_app_...` step under `actions:`, or create a Notification Group in Home Assistant so both phones receive the alert.
 
 ### Optional: record a 15-second MP4 clip on motion
 
-Add a `camera.record` action right after the notification (saves clips under `/config/www/clips/` or your HA media folder without running 24/7 decoding):
+Add a `camera.record` action right after the notification (saves clips under your HA media folder without running 24/7 decoding):
 
 ```yaml
-  - service: camera.record
+  - action: camera.record
     target:
       entity_id: camera.xiaofang
     data:
@@ -100,7 +111,7 @@ Add a `camera.record` action right after the notification (saves clips under `/c
    ```
    http://<HOME_ASSISTANT_IP>:8123/api/webhook/xiaofang_motion_secret_123
    ```
-   *(Replace `<HOME_ASSISTANT_IP>` with your Raspberry Pi / Home Assistant IP address, and match the exact `webhook_id` from Step 3.)*
+   *(Replace `<HOME_ASSISTANT_IP>` with your Raspberry Pi / Home Assistant IP address, omit `:8123` if your Home Assistant runs on port `80`, and match the exact `webhook_id` from Step 3.)*
 3. Click **Test Webhook**.
    * You should see **`✓ Delivered (HTTP 200)`** on the page and receive a test notification with a photo on your phone within 1–2 seconds!
 4. Configure your detection zones on the **16×12 grid** (click or drag to mark ignored areas in red), enable **Motion Detection**, and click **Save Zones & Settings**.
