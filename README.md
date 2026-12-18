@@ -47,6 +47,7 @@ If the camera ignores the card (no `custom_boot.log` appears on the card's `FANG
 | I want to… | Read |
 | :--- | :--- |
 | Install it on my camera | **[Installation Guide](docs/user/INSTALL.md)** |
+| Connect to Home Assistant & motion alerts | **[Home Assistant & Motion Guide](docs/user/HOME_ASSISTANT.md)** |
 | Understand how it works | [Architecture & Design](docs/technical/ARCHITECTURE.md), [MicroSD boot internals](docs/technical/BOOT_AND_MICROSD.md) |
 | Contribute code | [Contributing](docs/technical/CONTRIBUTING.md) |
 | Know what is broken or planned | [Status](docs/project/STATUS.md) · [Backlog](docs/project/BACKLOG.md) · [Journal of findings](docs/project/JOURNAL.md) |

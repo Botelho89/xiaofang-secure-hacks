@@ -5,6 +5,7 @@
 | Document | Contents |
 | :--- | :--- |
 | [user/INSTALL.md](user/INSTALL.md) | Step-by-step installation from a stock camera: card, first boot, downgrade, login, stream, backup, troubleshooting |
+| [user/HOME_ASSISTANT.md](user/HOME_ASSISTANT.md) | Home Assistant Generic Camera, instant motion push notifications with photo (HTTP webhook), on-demand MP4 clips, and Auto-Presence |
 | [../homeassistant/](../homeassistant/) | Ready-made Home Assistant, go2rtc and Frigate snippets |
 
 ## For contributors: how it works
