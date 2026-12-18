@@ -41,9 +41,40 @@ Connect your XiaoFang 1S camera to **Home Assistant** for live video, instant pu
 
 ---
 
-## Step 3: Create the Motion Alert Automation in Home Assistant
+## Step 3: Enable the Media Gallery & 7-day auto-cleanup in Home Assistant
 
-This automation listens for the camera's local HTTP webhook and immediately sends a high-priority push notification **with a snapshot attached** to your phone via the Home Assistant Companion App.
+Home Assistant includes a built-in **Media** gallery in the sidebar that works both on your home Wi-Fi and remotely in the mobile app.
+
+1. Add these lines to your Home Assistant `configuration.yaml` (and restart Home Assistant once):
+
+```yaml
+homeassistant:
+  allowlist_external_dirs:
+    - /media
+
+shell_command:
+  prune_xiaofang_media: "mkdir -p /media/xiaofang && find /media/xiaofang -type f -name '*.jpg' -mtime +7 -delete"
+```
+
+2. Create the folder `/media/xiaofang` (or run `shell_command.prune_xiaofang_media` once in **Developer Tools → Actions**).
+
+3. Create a daily cleanup automation (**Settings → Automations & Scenes → Create Automation → Edit in YAML**) so snapshots older than 7 days are pruned automatically:
+
+```yaml
+alias: XiaoFang Media Cleanup (7 days)
+triggers:
+  - trigger: time
+    at: "03:00:00"
+actions:
+  - action: shell_command.prune_xiaofang_media
+mode: single
+```
+
+---
+
+## Step 4: Create the Motion Alert Automation in Home Assistant
+
+This automation listens for the camera's local HTTP webhook, saves a timestamped snapshot to `/media/xiaofang/`, and sends a high-priority push notification **with that exact photo attached**. Tapping the notification opens the **Media → xiaofang** gallery directly (works over 4G/5G too).
 
 1. In Home Assistant, go to **Settings → Automations & Scenes → Create Automation → Create new automation**.
 2. Open the top-right menu (`⋮`) → **Edit in YAML**.
@@ -51,7 +82,7 @@ This automation listens for the camera's local HTTP webhook and immediately send
 
 ```yaml
 alias: Motion Alert - XiaoFang
-description: Send a push notification with a snapshot when XiaoFang detects motion
+description: Save timestamped snapshot to HA Media and send push notification
 triggers:
   - trigger: webhook
     webhook_id: xiaofang_motion_secret_123
@@ -60,11 +91,13 @@ triggers:
     local_only: true
 conditions: []
 actions:
+  - variables:
+      snap_name: "xiaofang_{{ now().strftime('%Y-%m-%d_%H-%M-%S') }}.jpg"
   - action: camera.snapshot
     target:
       entity_id: camera.xiaofang   # replace with your camera's actual entity_id
     data:
-      filename: /config/www/xiaofang_last.jpg
+      filename: "/media/xiaofang/{{ snap_name }}"
   - action: notify.mobile_app_your_phone   # replace with your phone's notify action
     data:
       title: >-
@@ -73,14 +106,19 @@ actions:
         Event: {{ trigger.json.event if trigger is defined and trigger.json is defined else 'manual' }}
         ({{ trigger.json.blocks if trigger is defined and trigger.json is defined else 0 }} active blocks)
       data:
-        image: /local/xiaofang_last.jpg
+        image: "/media/local/xiaofang/{{ snap_name }}"
+        clickAction: /media-browser/browser/app%2Cmedia-source%3A%2F%2Fmedia_source%2Flocal%2Fxiaofang
         priority: high
         ttl: 0
+        actions:
+          - action: URI
+            title: Live View
+            uri: entityId:camera.xiaofang
 mode: single
 ```
 
 > [!NOTE]
-> In Home Assistant, `/local/` automatically maps to `/config/www/`. Using `camera.snapshot` with a single filename freezes the exact moment of motion and overwrites the same ~110 KB file so it never fills your disk. If `/config/www` does not exist yet, create it or omit `camera.snapshot` and use `image: /api/camera_proxy/<your_camera_entity_id>`.
+> In Home Assistant, files saved under `/media/xiaofang/` are served to the Companion App at `/media/local/xiaofang/` with authentication and appear automatically in **Media → My Media → xiaofang**.
 
 ### Optional: notify multiple phones
 
@@ -88,14 +126,14 @@ Add a second `notify.mobile_app_...` step under `actions:`, or create a Notifica
 
 ### Optional: record a 15-second MP4 clip on motion
 
-Add a `camera.record` action right after the notification (saves clips under your HA media folder without running 24/7 decoding):
+Add a `camera.record` action right after the notification (saves clips under `/media/xiaofang/` without running 24/7 decoding):
 
 ```yaml
   - action: camera.record
     target:
       entity_id: camera.xiaofang
     data:
-      filename: "/media/xiaofang_{{ now().strftime('%Y%m%d_%H%M%S') }}.mp4"
+      filename: "/media/xiaofang/xiaofang_{{ now().strftime('%Y-%m-%d_%H-%M-%S') }}.mp4"
       duration: 15
       lookback: 0
 ```
@@ -104,7 +142,7 @@ Add a `camera.record` action right after the notification (saves clips under you
 
 ---
 
-## Step 4: Connect the camera Webhook and test it
+## Step 5: Connect the camera Webhook and test it
 
 1. Open `http://<CAMERA_IP>/cgi-bin/motion`.
 2. In **Detection Settings**, set **HTTP Webhook URL** to:
@@ -134,7 +172,7 @@ Every webhook `POST` sends `Content-Type: application/json` with:
 
 ---
 
-## Step 5: Auto-Presence (auto-disarm when you are home)
+## Step 6: Auto-Presence (auto-disarm when you are home)
 
 To stop getting notifications while you or your family are home:
 
