@@ -41,6 +41,7 @@ struct sonix_audio {
 	/*! Raw 16-bit linear PCM buffer for DSP filtering prior to G.711 compression */
 	short *raw_pcm_buf;
 	int raw_pcm_buf_frames;
+	int hw_decimate;
 };
 
 #define OATD_BUF_NUM 25

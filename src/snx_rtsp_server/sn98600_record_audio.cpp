@@ -168,6 +168,9 @@ static int snx98600_record_audio_open(struct sonix_audio *audio, const char *fil
 	snd_pcm_hw_params_t *params;
 	snd_pcm_uframes_t buffer_size;
 	snd_pcm_uframes_t period_size;
+	unsigned int hw_rate = 16000;
+	int rdir = 0;
+	int decimate = 1;
 
 	if (!(audio->filename = strdup(filename)))
 	{
@@ -207,12 +210,19 @@ static int snx98600_record_audio_open(struct sonix_audio *audio, const char *fil
 	// Native 16-bit linear PCM capture for precision DSP filtering
 	snd_pcm_hw_params_set_format(audio->pcm, params, SND_PCM_FORMAT_S16_LE);
 	snd_pcm_hw_params_set_channels(audio->pcm, params, 1);		
-	snd_pcm_hw_params_set_rate(audio->pcm, params, SAMPLE_RATE, 0);
+	if (audio->type == AUDIO_IN) {
+		snd_pcm_hw_params_set_rate_near(audio->pcm, params, &hw_rate, &rdir);
+	} else {
+		hw_rate = SAMPLE_RATE;
+		snd_pcm_hw_params_set_rate(audio->pcm, params, hw_rate, 0);
+	}
+	decimate = (audio->type == AUDIO_IN && hw_rate >= 16000) ? 2 : 1;
+	audio->hw_decimate = decimate;
 
-	period_size = READ_BYTE; // 800 frames = 100 ms at 8000 Hz
+	period_size = READ_BYTE * decimate; // 1600 frames = 100 ms at 16000 Hz (or 800 at 8000 Hz)
 	snd_pcm_hw_params_set_period_size_near(audio->pcm, params, &period_size, 0);
 	
-	buffer_size = MAX_FRAME_NUM; // 8192 frames = ~1024 ms driver ring buffer
+	buffer_size = MAX_FRAME_NUM * decimate; // ~1024 ms driver ring buffer
 	snd_pcm_hw_params_set_buffer_size_near(audio->pcm, params, &buffer_size);
 
 	rc = snd_pcm_hw_params(audio->pcm, params);
@@ -220,9 +230,12 @@ static int snx98600_record_audio_open(struct sonix_audio *audio, const char *fil
 		__ERR_MSG("Failed to apply snd_pcm_hw_params: %s\n", snd_strerror(rc));
 		goto finally3;
 	}
+	if (audio->type == AUDIO_IN) {
+		__ERR_MSG("ALSA hw:0,0 negotiated rate=%u Hz (decimate=%d:1 -> 8000 Hz PCMA)\n", hw_rate, decimate);
+	}
 
-	// Linear 16-bit PCM read buffer (800 samples * 2 bytes = 1600 bytes)
-	audio->raw_pcm_buf_frames = READ_BYTE;
+	// Linear 16-bit PCM read buffer (1600 samples @ 16 kHz or 800 @ 8 kHz)
+	audio->raw_pcm_buf_frames = READ_BYTE * decimate;
 	audio->raw_pcm_buf = (short *)memalign(4, audio->raw_pcm_buf_frames * sizeof(short));
 	if (audio->raw_pcm_buf == NULL) {
 		__ERR_MSG("Allocation failed for raw 16-bit PCM buffer\n");
@@ -342,13 +355,14 @@ int snx98600_record_audio_start(struct sonix_audio *audio)
 			snd_ctl_elem_id_set_name(id, "SIG Capture High Pass Filter-Switch");
 			snd_ctl_elem_value_set_id(val, id);
 			snd_ctl_elem_value_set_boolean(val, 0, 0);
-			snd_ctl_elem_write(ctl, val);
+			int hpf_rc = snd_ctl_elem_write(ctl, val);
 
 			// 4. SIG Noise Filter-Switch (OFF in hardware to preserve voice harmonics and formants)
 			snd_ctl_elem_id_set_name(id, "SIG Capture Noise Filter-Switch");
 			snd_ctl_elem_value_set_id(val, id);
 			snd_ctl_elem_value_set_boolean(val, 0, 0);
-			snd_ctl_elem_write(ctl, val);
+			int nf_rc = snd_ctl_elem_write(ctl, val);
+			__ERR_MSG("HW filter switches OFF: hpf_rc=%d noise_filter_rc=%d\n", hpf_rc, nf_rc);
 
 			// 5. PCM Capture Channel0 DC-Compensation-Switch (ON to strip Sigma-Delta ADC DC offset)
 			snd_ctl_elem_id_set_name(id, "PCM Capture Channel0 DC-Compensation-Switch");
@@ -566,14 +580,18 @@ static void *audio_record_thr_func(void *arg)
 		// B. Vocal clarity gain (+6.8 dB / x2.2) boosts speech intelligibility.
 		// C. Soft limiter prevents digital saturation and clipping distortion.
 		// D. ITU-T G.711 A-law compression (8-bit) for RFC 2326 / Live555 delivery.
-		const float clarity_gain = 4.2f;
+		const float clarity_gain = 3.2f;
 		uint8_t *p_out = (uint8_t *)audio->codec_pcm_buf;
 		short *samples = audio->raw_pcm_buf;
-		int total_frames = audio->raw_pcm_buf_frames;
+		int out_frames = audio->codec_pcm_buf_len; // 800 samples @ 8 kHz
+		int decimate = (audio->hw_decimate == 2) ? 2 : 1;
 
-		for (int i = 0; i < total_frames; i++)
+		for (int i = 0; i < out_frames; i++)
 		{
-			float filtered = hpf.process((float)samples[i]);
+			float in_sample = (decimate == 2)
+				? (0.5f * ((float)samples[2 * i] + (float)samples[2 * i + 1]))
+				: (float)samples[i];
+			float filtered = hpf.process(in_sample);
 			float eqed = eq.process(filtered);
 			float gated = gate.process(eqed * clarity_gain);
 			float limited = soft_limit_pcm(gated);

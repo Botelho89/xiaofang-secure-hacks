@@ -347,3 +347,24 @@ Detailed write-ups live in the technical studies:
     * After: `RMS median -27.5 / p90 -25.2 / max -20.9 dB`, `0.00%` clip, `500–1k -7.6 dB`, `1–2k -28.5 dB`, `2–3.2k -42.3 dB` (rel `200–500 Hz`).
 * **Consequence:** Speech sits ~10 dB louder with +9.4 dB more `1–2 kHz` clarity and zero clipping, while keeping `PCMA/8000/1` compatibility and negligible CPU overhead.
 * **Refs:** `src/snx_rtsp_server/include/audio_dsp.h`, `src/snx_rtsp_server/sn98600_record_audio.cpp`, `tests/test_dsp_filter.cpp`.
+
+---
+
+## 2026-12-18 — 16 kHz ALSA hardware oversampling bypasses Sonix ADC ~1.1 kHz brick-wall rolloff (`+31.6 dB` at 1.2–1.4 kHz)
+
+* **Finding:** Disassembly of `sigma_delta_hw_params` in `snx_aud_sigma.ko` revealed native hardware rate dividers including `16000 Hz`, `32000 Hz`, `44100 Hz`, and `48000 Hz`. At `8000 Hz`, the Sigma-Delta ADC's built-in low-pass filter rolls off steeply above `~1.1 kHz` (nulling `1.2–1.4 kHz` down to `-93.5 dB` regardless of EQ). Capturing from `hw:0,0` at `16000 Hz` and decimating 2:1 to `8000 Hz` `PCMA` doubles the hardware cutoff to `~2.2 kHz` while keeping RTSP SDP unchanged.
+* **Evidence:**
+  * `/tmp/rtsp.log`: `ALSA hw:0,0 negotiated rate=16000 Hz (decimate=2:1 -> 8000 Hz PCMA)` and `HW filter switches OFF: hpf_rc=0 noise_filter_rc=0`.
+  * Live 10 s TV spectrum comparison (`8 kHz` native vs `16 kHz -> 8 kHz` decimated, `0.00%` clip, `RMS median -32.6 / p90 -23.8 / max -19.9 dB`):
+    * `200–400 Hz`: `-50.1 dB → -55.7 dB` (`-5.6 dB`, less boom)
+    * `800–1000 Hz`: `-66.7 dB → -59.2 dB` (`+7.5 dB`)
+    * `1000–1200 Hz`: `-78.7 dB → -63.8 dB` (`+14.9 dB`)
+    * `1200–1400 Hz`: `-93.5 dB → -61.9 dB` (**`+31.6 dB`**)
+    * `1400–1600 Hz`: `-85.6 dB → -60.6 dB` (**`+25.0 dB`**)
+    * `1600–1800 Hz`: `-85.8 dB → -62.3 dB` (**`+23.5 dB`**)
+    * `1800–2000 Hz`: `-92.5 dB → -73.9 dB` (**`+18.6 dB`**)
+    * `2000–2200 Hz`: `-90.9 dB → -73.8 dB` (**`+17.1 dB`**)
+    * `2200–2400 Hz`: `-90.2 dB → -82.0 dB` (`+8.2 dB`)
+  * `make test` **6/6 PASSED** (`VocalPresenceEQ` `350 Hz = -3.87 dB`, `2100 Hz = +5.39 dB`), ELF audit clean (`6` libs), 100% MD5 parity (`60851cb675a1a7f80669ed41f63c1bb1`).
+* **Consequence:** Vocal intelligibility band doubled from `~1.1 kHz` to `~2.2 kHz` with zero RTSP protocol changes. `32 kHz` oversampling (4:1 decimation) is a promising follow-up if `2.4–3.8 kHz` consonant air is desired.
+* **Refs:** `src/snx_rtsp_server/include/sn98600_audio_ctrl.h`, `src/snx_rtsp_server/include/audio_dsp.h`, `src/snx_rtsp_server/sn98600_record_audio.cpp`, `snx_aud_sigma.ko`.

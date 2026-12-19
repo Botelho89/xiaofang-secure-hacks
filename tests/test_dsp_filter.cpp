@@ -184,7 +184,7 @@ int main() {
         if (i >= 1000 && fabsf(out) > max_out_2100) max_out_2100 = fabsf(out);
     }
     float gain_2100_db = 20.0f * log10f(max_out_2100 / 4000.0f);
-    assert(gain_2100_db >= 8.0f && gain_2100_db <= 10.0f);
+    assert(gain_2100_db >= 4.5f && gain_2100_db <= 6.5f);
     printf("  [PASS] VocalPresenceEQ: 350 Hz = %+.2f dB, 2100 Hz = %+.2f dB\n", gain_350_db, gain_2100_db);
 
     // 8. Smooth soft-knee limiter

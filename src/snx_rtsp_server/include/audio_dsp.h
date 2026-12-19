@@ -121,7 +121,7 @@ public:
 /* ===========================================================================
  * DSP: VocalPresenceEQ (calibrated from live TV spectrum on XiaoFang 1S)
  * - low_trim: -4.0 dB @ 350 Hz (Q=0.8) tames boomy 200-500 Hz enclosure peak
- * - presence: +9.0 dB @ 2100 Hz (Q=0.85) lifts 1.2-3.2 kHz speech clarity
+ * - presence: +5.5 dB @ 2100 Hz (Q=0.85) lifts 1.2-3.2 kHz speech clarity
  * =========================================================================== */
 class VocalPresenceEQ {
 private:
@@ -131,7 +131,7 @@ private:
 public:
 	void init(float fs = 8000.0f) {
 		low_trim.init_peaking(350.0f, fs, 0.8f, -4.0f);
-		presence.init_peaking(2100.0f, fs, 0.85f, 9.0f);
+		presence.init_peaking(2100.0f, fs, 0.85f, 5.5f);
 	}
 
 	void reset() {
