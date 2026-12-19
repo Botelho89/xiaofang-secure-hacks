@@ -184,7 +184,7 @@ int main() {
         if (i >= 1000 && fabsf(out) > max_out_2100) max_out_2100 = fabsf(out);
     }
     float gain_2100_db = 20.0f * log10f(max_out_2100 / 4000.0f);
-    assert(gain_2100_db >= 4.5f && gain_2100_db <= 6.5f);
+    assert(gain_2100_db >= 1.5f && gain_2100_db <= 3.5f);
     printf("  [PASS] VocalPresenceEQ: 350 Hz = %+.2f dB, 2100 Hz = %+.2f dB\n", gain_350_db, gain_2100_db);
 
     // 8. Smooth soft-knee limiter
@@ -195,6 +195,70 @@ int main() {
     assert(lim_pos > 24000.0f && lim_pos < 32700.0f);
     assert(lim_neg == -lim_pos);
     printf("  [PASS] soft_limit_pcm: linear @ 10000, smooth cap @ 100000 -> %.1f\n", lim_pos);
+
+    // 9. Decimator4xFIR (32 kHz -> 8 kHz anti-aliasing & block boundary continuity)
+    {
+        Decimator4xFIR dec;
+        const float fs32 = 32000.0f;
+        const int blk_in = 3200;
+        const int blk_out = 800;
+        short in_buf[blk_in];
+        float out_all[blk_out * 2];
+
+        // Passband 1000 Hz across 2 consecutive blocks
+        dec.reset();
+        for (int b = 0; b < 2; b++) {
+            for (int n = 0; n < blk_in; n++) {
+                int idx = b * blk_in + n;
+                in_buf[n] = (short)(10000.0f * sinf(2.0f * (float)M_PI * 1000.0f * (float)idx / fs32));
+            }
+            for (int i = 0; i < blk_out; i++) {
+                float y = dec.process_at(in_buf, i);
+                assert(isfinite(y));
+                out_all[b * blk_out + i] = y;
+            }
+            dec.save_tail(in_buf, blk_in);
+        }
+        double pb_sq = 0.0;
+        int pb_cnt = 0;
+        for (int i = 400; i < 1600; i++) {
+            pb_sq += (double)out_all[i] * (double)out_all[i];
+            pb_cnt++;
+        }
+        float pb_rms = sqrtf((float)(pb_sq / pb_cnt));
+        float pb_db = 20.0f * log10f(pb_rms / (10000.0f / sqrtf(2.0f)));
+        assert(pb_db > -1.0f && "Decimator4xFIR 1 kHz passband loss must be < 1.0 dB!");
+
+        // Check exact bit-identical block-boundary continuity vs one contiguous pass
+        short full_buf[blk_in * 2];
+        for (int n = 0; n < blk_in * 2; n++) {
+            full_buf[n] = (short)(10000.0f * sinf(2.0f * (float)M_PI * 1000.0f * (float)n / fs32));
+        }
+        Decimator4xFIR dec_ref;
+        dec_ref.reset();
+        for (int i = 795; i <= 805; i++) {
+            float y_ref = dec_ref.process_at(full_buf, i);
+            assert(fabsf(out_all[i] - y_ref) < 1e-3f && "Decimator4xFIR must be bit-identical across block boundaries!");
+        }
+
+        // Stopband 8000 Hz (test both sin and cos phases to cover full complex response)
+        float sb_max = 0.0f;
+        for (int phase = 0; phase < 2; phase++) {
+            dec.reset();
+            for (int n = 0; n < blk_in; n++) {
+                float arg = 2.0f * (float)M_PI * 8000.0f * (float)n / fs32;
+                in_buf[n] = (short)(10000.0f * (phase == 0 ? sinf(arg) : cosf(arg)));
+            }
+            for (int i = 0; i < blk_out; i++) {
+                float y = dec.process_at(in_buf, i);
+                assert(isfinite(y));
+                if (i >= 100 && fabsf(y) > sb_max) sb_max = fabsf(y);
+            }
+        }
+        float sb_db = 20.0f * log10f((sb_max + 1e-6f) / 10000.0f);
+        assert(sb_db < -40.0f && "Decimator4xFIR 8 kHz stopband attenuation must be > 40 dB!");
+        printf("  [PASS] Decimator4xFIR: 1 kHz = %+.2f dB, 8 kHz = %.2f dB, seamless block boundary OK\n", pb_db, sb_db);
+    }
 
     printf("[SUCCESS] All DSP signal processing tests passed successfully!\n");
     return 0;

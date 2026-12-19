@@ -392,3 +392,21 @@ Detailed write-ups live in the technical studies:
   * ELF audit clean (`6` `DT_NEEDED`, no `RPATH`/`RUNPATH`), MD5 parity `6f855e2d21a3c90b12851f50b8a0eaef`, `make test` **6/6 PASSED**.
 * **Consequence:** Full telephone/wide-speech bandwidth (`220–4000 Hz`) is now delivered over standard `PCMA/8000/1`. Note: `2200–2400 Hz` peaks slightly hot (`-27.3 dB`) due to `VocalPresenceEQ +5.5 dB @ 2100 Hz` — user listening feedback will determine if EQ boost should be dialed back slightly.
 * **Refs:** `src/snx_rtsp_server/sn98600_record_audio.cpp`, `custom_os/rootfs_overlay/usr/bin/snx_rtsp_server_auth`, `snx_aud_sigma.ko`.
+
+---
+
+## 2026-12-18 — 32 kHz background pops traced to weak 4-tap boxcar aliasing, hot 2.1 kHz EQ, and 128 ms ALSA period
+
+* **Finding:** User reported faint background pops ("pequenos pipocos") after switching to 32 kHz boxcar decimation (`87fa1a7`). Waveform analysis confirmed `0` `-EPIPE` overruns and `0` zero-runs; instead, `tv_sample_32k.wav` had `9` quiet-window impulses (`rms < -36 dB`, `d2 > max(6*rms, 250)`) vs `0` at `16 kHz`, caused by: (1) weak 4-tap boxcar stopband letting `> 4 kHz` ultrasonic energy/switching noise alias into the voice band, (2) `+5.5 dB @ 2100 Hz` peaking EQ accentuating the newly opened `2–4 kHz` band, and (3) ALSA rounding `period_size=3200` up to `4096` (`128 ms` DMA pacing vs `100 ms` RTSP packets).
+* **Evidence:**
+  * Fix: added header-only 13-tap integer Q15 symmetric anti-aliasing FIR (`Decimator4xFIR`, `fc=3000 Hz @ 32 kHz`: `1 kHz -0.57 dB`, `6 kHz -29.1 dB`, `8 kHz -44.7 dB`, `12 kHz -62.8 dB`), reduced `VocalPresenceEQ` `2100 Hz` boost to `+2.5 dB`, and set `period_size=1024` (`32 ms`, keeping `buf=32768`).
+  * `/tmp/rtsp.log`: `ALSA hw:0,0 negotiated rate=32000 Hz (decimate=4:1 -> 8000 Hz PCMA, period=1024, buf=32768)`, zero `-EPIPE`/overruns.
+  * Live 10 s TV comparison (`32k_box` -> `32k_fir`):
+    * Quiet-window spikes (`rms < -36 dB`): **`9 -> 0`** (36 quiet windows; matches `16k_2x`'s `0`).
+    * `ffmpeg astats` noise floor: **`-62.70 dB -> -72.25 dB`** (`-9.5 dB` quieter).
+    * `RMS min`: `-49.7 dB -> -52.9 dB`; `max_d2`: `18504 -> 11824`; `rms_d2`: `1187.8 -> 884.9`; `mean_d1`: `506.0 -> 415.2` (smoother than `16k_2x`'s `436.9`).
+    * Consonant band vs `16 kHz` preserved: `2200–2400 Hz: +15.7 dB`, `2400–2600 Hz: +20.3 dB`, `2600–2800 Hz: +19.0 dB`, `2800–3000 Hz: +20.0 dB`, `3000–3200 Hz: +17.0 dB`, `3200–3400 Hz: +14.9 dB`, `3400–3600 Hz: +15.1 dB`, `3600–3800 Hz: +9.8 dB`, `3800–4000 Hz: +7.2 dB`.
+    * `clip=0.000%`, `DC offset=0.000015`, `Flat factor=0.00`.
+  * `make test` **6/6 PASSED** (including new `Decimator4xFIR` unit test: `1 kHz = -0.57 dB`, `8 kHz = -44.60 dB`, bit-identical across block boundaries). MD5 parity `1dcb5f01cd151da393b62ed9c2d4e6d5`.
+* **Consequence:** Eliminates aliasing pops and cuts noise floor by `9.5 dB` while preserving full `220–4000 Hz` speech bandwidth over `PCMA/8000/1`.
+* **Refs:** `src/snx_rtsp_server/include/audio_dsp.h`, `src/snx_rtsp_server/sn98600_record_audio.cpp`, `tests/test_dsp_filter.cpp`.

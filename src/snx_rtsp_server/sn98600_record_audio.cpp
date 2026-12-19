@@ -219,7 +219,7 @@ static int snx98600_record_audio_open(struct sonix_audio *audio, const char *fil
 	decimate = (audio->type == AUDIO_IN && hw_rate >= 32000) ? 4 : ((audio->type == AUDIO_IN && hw_rate >= 16000) ? 2 : 1);
 	audio->hw_decimate = decimate;
 
-	period_size = READ_BYTE * decimate; // 3200 frames = 100 ms at 32000 Hz (1600 at 16 kHz, 800 at 8 kHz)
+	period_size = (decimate == 4) ? 1024 : (READ_BYTE * decimate); // 1024 frames = 32 ms at 32 kHz (smoother DMA pacing)
 	snd_pcm_hw_params_set_period_size_near(audio->pcm, params, &period_size, 0);
 	
 	buffer_size = MAX_FRAME_NUM * decimate; // ~1024 ms driver ring buffer
@@ -487,6 +487,8 @@ static void *audio_record_thr_func(void *arg)
 	eq.init(8000.0f);
 	SoftNoiseGate gate;
 	gate.reset();
+	Decimator4xFIR decim4;
+	decim4.reset();
 
 	// 1. Real-Time Scheduling Priority Elevation (SCHED_FIFO, priority 60)
 	// Because the 360 MHz ARM926EJ-S processor performs intensive H.264 video compression at 1080p,
@@ -508,6 +510,7 @@ static void *audio_record_thr_func(void *arg)
 			hpf.reset();
 			eq.reset();
 			gate.reset();
+			decim4.reset();
 			__ERR_MSG("Audio thread waiting for start signal\n");
 			pthread_cond_wait(&thread_cond, &thread_lock);
 			if (thread_exit)
@@ -520,6 +523,7 @@ static void *audio_record_thr_func(void *arg)
 			hpf.reset();
 			eq.reset();
 			gate.reset();
+			decim4.reset();
 		}
 		pthread_mutex_unlock(&thread_lock);
 
@@ -543,6 +547,7 @@ static void *audio_record_thr_func(void *arg)
 					hpf.reset();
 					eq.reset();
 					gate.reset();
+					decim4.reset();
 					// Pad missing frames with zeros to preserve stream timing and prevent phase clicks
 					memset(p_in, 0, frames_to_read * sizeof(short));
 					frames_to_read = 0;
@@ -560,6 +565,7 @@ static void *audio_record_thr_func(void *arg)
 					hpf.reset();
 					eq.reset();
 					gate.reset();
+					decim4.reset();
 					memset(p_in, 0, frames_to_read * sizeof(short));
 					frames_to_read = 0;
 					break;
@@ -591,7 +597,7 @@ static void *audio_record_thr_func(void *arg)
 		{
 			float in_sample;
 			if (decimate == 4) {
-				in_sample = 0.25f * (float)((int)samples[4 * i] + (int)samples[4 * i + 1] + (int)samples[4 * i + 2] + (int)samples[4 * i + 3]);
+				in_sample = decim4.process_at(samples, i);
 			} else if (decimate == 2) {
 				in_sample = 0.5f * (float)((int)samples[2 * i] + (int)samples[2 * i + 1]);
 			} else {
@@ -606,6 +612,9 @@ static void *audio_record_thr_func(void *arg)
 
 			// Standard ITU-T G.711 A-law encoding
 			p_out[i] = pcm_to_alaw(clean_sample);
+		}
+		if (decimate == 4) {
+			decim4.save_tail(samples, audio->raw_pcm_buf_frames);
 		}
 
 		// 3. Deliver processed frames to RTSP pipeline
