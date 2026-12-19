@@ -333,3 +333,17 @@ Detailed write-ups live in the technical studies:
   * ELF audit clean (only 6 expected `DT_NEEDED` libs; no `ld-uClibc.so.1`, no `RPATH`); 100% MD5 parity (`2c67c4277e900e3110808919f3c81826`).
 * **Consequence:** Quiet-room hiss is attenuated by `12.1 dB` RMS (`23.8 dB` lower floor) while keeping full speech level and `PCMA/8000/1` compatibility with Home Assistant and HIL.
 * **Refs:** `src/snx_rtsp_server/include/audio_dsp.h`, `src/snx_rtsp_server/sn98600_record_audio.cpp`, `tests/test_dsp_filter.cpp`.
+
+---
+
+## 2026-12-18 — Voice DSP fine-tuning via live TV spectrum (`VocalPresenceEQ` + `clarity_gain=4.2` + soft-knee limiter)
+
+* **Finding:** Recording 10 s of live TV speech near the camera showed the XiaoFang 1S capsule/enclosure was dominated by `200–500 Hz` warmth with `-37.9 dB` rolloff in `1–2 kHz` and `-46.3 dB` in `2–3.2 kHz`, while speech RMS sat low (`-37.3 dB` median, `-28.0 dB` max, peak `4032`, `0.00%` clipping).
+* **Evidence:**
+  * Added 2-biquad `VocalPresenceEQ` (`-4.0 dB @ 350 Hz Q=0.8`, `+9.0 dB @ 2100 Hz Q=0.85`), `soft_limit_pcm()` smooth knee (`24000..32700`), raised `clarity_gain` from `2.2f` to `4.2f`, and bumped `SoftNoiseGate::max_noise` from `2200.0f` to `3000.0f`.
+  * Host unit tests (`tests/test_dsp_filter.cpp`): `VocalPresenceEQ` `350 Hz = -3.76 dB`, `2100 Hz = +8.89 dB`; `soft_limit_pcm` linear `@ 10000`, cap `@ 100000 -> 31238.1`; `make test` **6/6 PASSED**.
+  * Live 10 s TV comparison on `192.168.10.110` (`3a780d0dd02dd08b182a02adb7f877e9`):
+    * Before: `RMS median -37.3 / p90 -31.5 / max -28.0 dB`, `0.00%` clip, `500–1k -10.3 dB`, `1–2k -37.9 dB`, `2–3.2k -46.3 dB` (rel `200–500 Hz`).
+    * After: `RMS median -27.5 / p90 -25.2 / max -20.9 dB`, `0.00%` clip, `500–1k -7.6 dB`, `1–2k -28.5 dB`, `2–3.2k -42.3 dB` (rel `200–500 Hz`).
+* **Consequence:** Speech sits ~10 dB louder with +9.4 dB more `1–2 kHz` clarity and zero clipping, while keeping `PCMA/8000/1` compatibility and negligible CPU overhead.
+* **Refs:** `src/snx_rtsp_server/include/audio_dsp.h`, `src/snx_rtsp_server/sn98600_record_audio.cpp`, `tests/test_dsp_filter.cpp`.

@@ -29,7 +29,7 @@ public:
 	inline float process(float sample) {
 		const float floor_gain = 0.18f;
 		const float min_noise  = 120.0f;
-		const float max_noise  = 2200.0f;
+		const float max_noise  = 3000.0f;
 		const int   hold_max   = 2000; /* 250 ms @ 8 kHz */
 
 		float a = fabsf(sample);
@@ -80,5 +80,83 @@ public:
 		return sample * gain;
 	}
 };
+
+/* ===========================================================================
+ * DSP: General 2nd-Order Peaking Biquad (Direct Form II Transposed, 32-bit float)
+ * =========================================================================== */
+class AudioBiquad {
+public:
+	float b0, b1, b2;
+	float a1, a2;
+	float s1, s2;
+
+	void init_peaking(float fc, float fs, float Q, float gain_db) {
+		float A = powf(10.0f, gain_db / 40.0f);
+		float w0 = 2.0f * (float)M_PI * fc / fs;
+		float cos_w0 = cosf(w0);
+		float alpha = sinf(w0) / (2.0f * Q);
+
+		float a0 = 1.0f + alpha / A;
+		b0 = (1.0f + alpha * A) / a0;
+		b1 = (-2.0f * cos_w0) / a0;
+		b2 = (1.0f - alpha * A) / a0;
+		a1 = (-2.0f * cos_w0) / a0;
+		a2 = (1.0f - alpha / A) / a0;
+		reset();
+	}
+
+	void reset() {
+		s1 = 0.0f;
+		s2 = 0.0f;
+	}
+
+	inline float process(float in) {
+		float out = b0 * in + s1;
+		s1 = b1 * in - a1 * out + s2;
+		s2 = b2 * in - a2 * out;
+		return out;
+	}
+};
+
+/* ===========================================================================
+ * DSP: VocalPresenceEQ (calibrated from live TV spectrum on XiaoFang 1S)
+ * - low_trim: -4.0 dB @ 350 Hz (Q=0.8) tames boomy 200-500 Hz enclosure peak
+ * - presence: +9.0 dB @ 2100 Hz (Q=0.85) lifts 1.2-3.2 kHz speech clarity
+ * =========================================================================== */
+class VocalPresenceEQ {
+private:
+	AudioBiquad low_trim;
+	AudioBiquad presence;
+
+public:
+	void init(float fs = 8000.0f) {
+		low_trim.init_peaking(350.0f, fs, 0.8f, -4.0f);
+		presence.init_peaking(2100.0f, fs, 0.85f, 9.0f);
+	}
+
+	void reset() {
+		low_trim.reset();
+		presence.reset();
+	}
+
+	inline float process(float sample) {
+		return presence.process(low_trim.process(sample));
+	}
+};
+
+/* Smooth soft-knee limiter (linear <= 24000, asymptotically caps < 32700). */
+static inline float soft_limit_pcm(float x) {
+	const float knee = 24000.0f;
+	const float headroom = 8000.0f;
+	const float cap = 32700.0f;
+
+	float ax = fabsf(x);
+	if (ax <= knee) return x;
+
+	float over = ax - knee;
+	float y = knee + headroom * (over / (over + headroom));
+	if (y > cap) y = cap;
+	return (x < 0.0f) ? -y : y;
+}
 
 #endif /* AUDIO_DSP_H */

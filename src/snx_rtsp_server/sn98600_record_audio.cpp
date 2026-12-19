@@ -468,6 +468,8 @@ static void *audio_record_thr_func(void *arg)
 	struct timeval tv;
 	SpeechEnhancerHPF hpf;
 	hpf.init(220.0f, 8000.0f);
+	VocalPresenceEQ eq;
+	eq.init(8000.0f);
 	SoftNoiseGate gate;
 	gate.reset();
 
@@ -489,6 +491,7 @@ static void *audio_record_thr_func(void *arg)
 		{
 			snd_pcm_drop(audio->pcm);
 			hpf.reset();
+			eq.reset();
 			gate.reset();
 			__ERR_MSG("Audio thread waiting for start signal\n");
 			pthread_cond_wait(&thread_cond, &thread_lock);
@@ -500,6 +503,7 @@ static void *audio_record_thr_func(void *arg)
 			__ERR_MSG("Audio thread activated\n");
 			snd_pcm_prepare(audio->pcm);
 			hpf.reset();
+			eq.reset();
 			gate.reset();
 		}
 		pthread_mutex_unlock(&thread_lock);
@@ -522,6 +526,7 @@ static void *audio_record_thr_func(void *arg)
 					__ERR_MSG("ALSA buffer overrun (-EPIPE) detected. Recovering PCM...\n");
 					snd_pcm_recover(audio->pcm, rc, 1);
 					hpf.reset();
+					eq.reset();
 					gate.reset();
 					// Pad missing frames with zeros to preserve stream timing and prevent phase clicks
 					memset(p_in, 0, frames_to_read * sizeof(short));
@@ -538,6 +543,7 @@ static void *audio_record_thr_func(void *arg)
 					__ERR_MSG("ALSA read error: %s. Recovering...\n", snd_strerror(rc));
 					snd_pcm_recover(audio->pcm, rc, 1);
 					hpf.reset();
+					eq.reset();
 					gate.reset();
 					memset(p_in, 0, frames_to_read * sizeof(short));
 					frames_to_read = 0;
@@ -560,7 +566,7 @@ static void *audio_record_thr_func(void *arg)
 		// B. Vocal clarity gain (+6.8 dB / x2.2) boosts speech intelligibility.
 		// C. Soft limiter prevents digital saturation and clipping distortion.
 		// D. ITU-T G.711 A-law compression (8-bit) for RFC 2326 / Live555 delivery.
-		const float clarity_gain = 2.2f;
+		const float clarity_gain = 4.2f;
 		uint8_t *p_out = (uint8_t *)audio->codec_pcm_buf;
 		short *samples = audio->raw_pcm_buf;
 		int total_frames = audio->raw_pcm_buf_frames;
@@ -568,13 +574,11 @@ static void *audio_record_thr_func(void *arg)
 		for (int i = 0; i < total_frames; i++)
 		{
 			float filtered = hpf.process((float)samples[i]);
-			float boosted = gate.process(filtered * clarity_gain);
+			float eqed = eq.process(filtered);
+			float gated = gate.process(eqed * clarity_gain);
+			float limited = soft_limit_pcm(gated);
 
-			// Soft limiter against digital clipping
-			if (boosted > 32700.0f) boosted = 32700.0f;
-			else if (boosted < -32700.0f) boosted = -32700.0f;
-
-			int16_t clean_sample = (int16_t)boosted;
+			int16_t clean_sample = (int16_t)limited;
 
 			// Standard ITU-T G.711 A-law encoding
 			p_out[i] = pcm_to_alaw(clean_sample);

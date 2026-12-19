@@ -162,6 +162,40 @@ int main() {
     assert(gate.gain > 0.95f && "SoftNoiseGate must remain open during a 150 ms pause!");
     printf("  [PASS] SoftNoiseGate speech preservation: %.2f dB (target > -0.5 dB), 150 ms hold OK\n", speech_loss_db);
 
+    // 7. VocalPresenceEQ frequency response (350 Hz trim, 2100 Hz boost)
+    VocalPresenceEQ eq;
+    eq.init(fs);
+    float max_out_350 = 0.0f;
+    for (int i = 0; i < 2000; i++) {
+        float in = 4000.0f * sinf(2.0f * (float)M_PI * 350.0f * (float)i / fs);
+        float out = eq.process(in);
+        assert(isfinite(out));
+        if (i >= 1000 && fabsf(out) > max_out_350) max_out_350 = fabsf(out);
+    }
+    float gain_350_db = 20.0f * log10f(max_out_350 / 4000.0f);
+    assert(gain_350_db >= -5.0f && gain_350_db <= -3.0f);
+
+    eq.reset();
+    float max_out_2100 = 0.0f;
+    for (int i = 0; i < 2000; i++) {
+        float in = 4000.0f * sinf(2.0f * (float)M_PI * 2100.0f * (float)i / fs);
+        float out = eq.process(in);
+        assert(isfinite(out));
+        if (i >= 1000 && fabsf(out) > max_out_2100) max_out_2100 = fabsf(out);
+    }
+    float gain_2100_db = 20.0f * log10f(max_out_2100 / 4000.0f);
+    assert(gain_2100_db >= 8.0f && gain_2100_db <= 10.0f);
+    printf("  [PASS] VocalPresenceEQ: 350 Hz = %+.2f dB, 2100 Hz = %+.2f dB\n", gain_350_db, gain_2100_db);
+
+    // 8. Smooth soft-knee limiter
+    assert(soft_limit_pcm(10000.0f) == 10000.0f);
+    assert(soft_limit_pcm(-10000.0f) == -10000.0f);
+    float lim_pos = soft_limit_pcm(100000.0f);
+    float lim_neg = soft_limit_pcm(-100000.0f);
+    assert(lim_pos > 24000.0f && lim_pos < 32700.0f);
+    assert(lim_neg == -lim_pos);
+    printf("  [PASS] soft_limit_pcm: linear @ 10000, smooth cap @ 100000 -> %.1f\n", lim_pos);
+
     printf("[SUCCESS] All DSP signal processing tests passed successfully!\n");
     return 0;
 }
