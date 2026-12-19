@@ -9,6 +9,8 @@
 #include <math.h>
 #include <assert.h>
 
+#include "../src/snx_rtsp_server/include/audio_dsp.h"
+
 class AudioBiquadHPF {
 public:
 	float b0;
@@ -115,6 +117,50 @@ int main() {
         assert(!isnan(out) && !isinf(out) && "Filter output must not diverge to NaN or Infinity!");
     }
     printf("  [PASS] Numerical stability verified over 100,000 randomized noisy samples\n");
+
+    // 5. SoftNoiseGate steady room hiss attenuation (~1100 amplitude ~= -29 dB)
+    SoftNoiseGate gate;
+    gate.reset();
+    unsigned int seed = 123456789u;
+    double in_sq = 0.0, out_sq = 0.0;
+    for (int i = 0; i < 16000; i++) {
+        seed = seed * 1664525u + 1013904223u;
+        float r = ((float)(seed >> 16) / 32768.0f) - 1.0f;
+        float in = r * 1100.0f;
+        float out = gate.process(in);
+        assert(isfinite(out));
+        if (i >= 8000) {
+            in_sq += (double)in * (double)in;
+            out_sq += (double)out * (double)out;
+        }
+    }
+    float hiss_att_db = 10.0f * log10f((float)(out_sq / in_sq));
+    printf("  [PASS] SoftNoiseGate steady hiss attenuation: %.2f dB (target <= -12.0 dB)\n", hiss_att_db);
+    assert(hiss_att_db <= -12.0f && "SoftNoiseGate must attenuate room hiss by >= 12 dB!");
+
+    // 6. SoftNoiseGate speech preservation (fast open < 40 ms + 150 ms hold)
+    float speech_in_max = 0.0f, speech_out_max = 0.0f;
+    for (int i = 0; i < 8000; i++) {
+        float in = 8000.0f * sinf(2.0f * (float)M_PI * 1000.0f * (float)i / fs);
+        float out = gate.process(in);
+        assert(isfinite(out));
+        if (i == 319) { // < 40 ms (320 samples)
+            assert(gate.gain > 0.95f && "SoftNoiseGate must open > 0.95 within 40 ms!");
+        }
+        if (i >= 4000) {
+            if (fabsf(in) > speech_in_max) speech_in_max = fabsf(in);
+            if (fabsf(out) > speech_out_max) speech_out_max = fabsf(out);
+        }
+    }
+    float speech_loss_db = 20.0f * log10f(speech_out_max / speech_in_max);
+    assert(speech_loss_db > -0.5f && "SoftNoiseGate must preserve speech (< 0.5 dB loss)!");
+    // 150 ms pause (1200 samples): gate must remain open via hold_samples
+    for (int i = 0; i < 1200; i++) {
+        float out = gate.process(0.0f);
+        assert(isfinite(out));
+    }
+    assert(gate.gain > 0.95f && "SoftNoiseGate must remain open during a 150 ms pause!");
+    printf("  [PASS] SoftNoiseGate speech preservation: %.2f dB (target > -0.5 dB), 150 ms hold OK\n", speech_loss_db);
 
     printf("[SUCCESS] All DSP signal processing tests passed successfully!\n");
     return 0;

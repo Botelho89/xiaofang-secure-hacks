@@ -318,3 +318,18 @@ Detailed write-ups live in the technical studies:
   * `3072 kbps` and `4096 kbps` H.264 bitrate options were already present in `/cgi-bin/camera`.
 * **Consequence:** Wired `ISP_OUTDOOR_MODE` (default `0` = Indoor) and `ISP_FPS_CTRL` (default `1` = Dynamic FPS, `0` = Fixed FPS for sharper night motion) in `fang-isp-apply` and `/cgi-bin/camera`; dropped `ISP_MIN_FPS`.
 * **Refs:** `custom_os/rootfs_overlay/usr/bin/fang-isp-apply`, `custom_os/rootfs_overlay/www/cgi-bin/camera`, `snx_isp.ko`.
+
+---
+
+## 2026-12-18 — Adaptive `SoftNoiseGate` DSP reduces quiet-room hiss by >12 dB RMS (16 kHz AAC rejected)
+
+* **Finding:** `snx_aud_core.ko` restricts capture sample rates tightly and software AAC-LC encoding on ARM926EJ-S (400 MHz, no FPU) would compete with 1080p H.264 while breaking `PCMA/8000/1` RTSP compatibility. Instead, adding a lightweight 32-bit float adaptive `SoftNoiseGate` (tracking `sig_env` for the adaptive noise floor rather than raw `fabsf(sample)`) drops quiet-room electret hiss dramatically with negligible CPU and zero new dependencies.
+* **Evidence:**
+  * Host unit tests (`tests/test_dsp_filter.cpp`): `SoftNoiseGate` steady hiss attenuation `-14.89 dB` (target `<= -12.0 dB`), speech preservation `-0.00 dB` (target `> -0.5 dB`), 150 ms hold OK; `make test` **6/6 PASSED**.
+  * Earlier bug caught by unit test: tracking `noise_env` against raw `fabsf(sample)` while `sig_env` had a 16× attack/release ratio caused `sig_env` to sit permanently above `open_thr` (`-0.01 dB` attenuation). Tracking `noise_env` against `sig_env` fixed it immediately.
+  * Live `ffmpeg astats` on `rtsp://admin:ismart12@192.168.10.110:554/unicast` (`-t 4 -vn`):
+    * Before: `RMS -29.21 dB`, `Noise floor -29.32 dB`, `Peak -16.34 dB`, `Flat factor 4.44`, `DC 0.000022`.
+    * After: `RMS -41.29 dB`, `Noise floor -53.16 dB`, `Peak -24.79 dB`, `Flat factor 0.00`, `DC 0.000017`.
+  * ELF audit clean (only 6 expected `DT_NEEDED` libs; no `ld-uClibc.so.1`, no `RPATH`); 100% MD5 parity (`2c67c4277e900e3110808919f3c81826`).
+* **Consequence:** Quiet-room hiss is attenuated by `12.1 dB` RMS (`23.8 dB` lower floor) while keeping full speech level and `PCMA/8000/1` compatibility with Home Assistant and HIL.
+* **Refs:** `src/snx_rtsp_server/include/audio_dsp.h`, `src/snx_rtsp_server/sn98600_record_audio.cpp`, `tests/test_dsp_filter.cpp`.

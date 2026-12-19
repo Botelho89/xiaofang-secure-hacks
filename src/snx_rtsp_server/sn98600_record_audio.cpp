@@ -33,6 +33,7 @@
 
 #include "sn98600_record_audio.h"
 #include "snx_lib.h"
+#include "audio_dsp.h"
 
 extern "C" {
 int snx_audio_mic_vol_set(int dev, int vol);
@@ -467,6 +468,8 @@ static void *audio_record_thr_func(void *arg)
 	struct timeval tv;
 	SpeechEnhancerHPF hpf;
 	hpf.init(220.0f, 8000.0f);
+	SoftNoiseGate gate;
+	gate.reset();
 
 	// 1. Real-Time Scheduling Priority Elevation (SCHED_FIFO, priority 60)
 	// Because the 360 MHz ARM926EJ-S processor performs intensive H.264 video compression at 1080p,
@@ -486,6 +489,7 @@ static void *audio_record_thr_func(void *arg)
 		{
 			snd_pcm_drop(audio->pcm);
 			hpf.reset();
+			gate.reset();
 			__ERR_MSG("Audio thread waiting for start signal\n");
 			pthread_cond_wait(&thread_cond, &thread_lock);
 			if (thread_exit)
@@ -496,6 +500,7 @@ static void *audio_record_thr_func(void *arg)
 			__ERR_MSG("Audio thread activated\n");
 			snd_pcm_prepare(audio->pcm);
 			hpf.reset();
+			gate.reset();
 		}
 		pthread_mutex_unlock(&thread_lock);
 
@@ -517,6 +522,7 @@ static void *audio_record_thr_func(void *arg)
 					__ERR_MSG("ALSA buffer overrun (-EPIPE) detected. Recovering PCM...\n");
 					snd_pcm_recover(audio->pcm, rc, 1);
 					hpf.reset();
+					gate.reset();
 					// Pad missing frames with zeros to preserve stream timing and prevent phase clicks
 					memset(p_in, 0, frames_to_read * sizeof(short));
 					frames_to_read = 0;
@@ -532,6 +538,7 @@ static void *audio_record_thr_func(void *arg)
 					__ERR_MSG("ALSA read error: %s. Recovering...\n", snd_strerror(rc));
 					snd_pcm_recover(audio->pcm, rc, 1);
 					hpf.reset();
+					gate.reset();
 					memset(p_in, 0, frames_to_read * sizeof(short));
 					frames_to_read = 0;
 					break;
@@ -561,7 +568,7 @@ static void *audio_record_thr_func(void *arg)
 		for (int i = 0; i < total_frames; i++)
 		{
 			float filtered = hpf.process((float)samples[i]);
-			float boosted = filtered * clarity_gain;
+			float boosted = gate.process(filtered * clarity_gain);
 
 			// Soft limiter against digital clipping
 			if (boosted > 32700.0f) boosted = 32700.0f;

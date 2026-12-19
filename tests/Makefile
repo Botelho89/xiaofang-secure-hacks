@@ -44,7 +44,7 @@ run: all
 $(BUILD_DIR)/test_alaw: test_alaw.cpp | $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) $< -o $@
 
-$(BUILD_DIR)/test_dsp_filter: test_dsp_filter.cpp | $(BUILD_DIR)
+$(BUILD_DIR)/test_dsp_filter: test_dsp_filter.cpp ../src/snx_rtsp_server/include/audio_dsp.h | $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) $< -o $@ -lm
 
 $(BUILD_DIR)/test_h264_sps: test_h264_sps.cpp | $(BUILD_DIR)
