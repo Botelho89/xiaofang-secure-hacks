@@ -368,3 +368,27 @@ Detailed write-ups live in the technical studies:
   * `make test` **6/6 PASSED** (`VocalPresenceEQ` `350 Hz = -3.87 dB`, `2100 Hz = +5.39 dB`), ELF audit clean (`6` libs), 100% MD5 parity (`60851cb675a1a7f80669ed41f63c1bb1`).
 * **Consequence:** Vocal intelligibility band doubled from `~1.1 kHz` to `~2.2 kHz` with zero RTSP protocol changes. `32 kHz` oversampling (4:1 decimation) is a promising follow-up if `2.4–3.8 kHz` consonant air is desired.
 * **Refs:** `src/snx_rtsp_server/include/sn98600_audio_ctrl.h`, `src/snx_rtsp_server/include/audio_dsp.h`, `src/snx_rtsp_server/sn98600_record_audio.cpp`, `snx_aud_sigma.ko`.
+
+---
+
+## 2026-12-18 — 32 kHz ALSA hardware oversampling (4:1 decimation) opens full 2.2–4.0 kHz consonant band (`+12.5` to `+27.7 dB` vs 16 kHz)
+
+* **Finding:** Raising ALSA `hw:0,0` capture from `16000 Hz` (2:1) to `32000 Hz` (4:1 boxcar FIR decimation with integer accumulation before float conversion) doubles the Sigma-Delta ADC hardware LPF cutoff again (from `~2.2 kHz` to `~4.4 kHz`), filling the entire `8000 Hz` `PCMA` Nyquist bandwidth (`0–4000 Hz`) with zero `-EPIPE` overruns and negligible CPU overhead.
+* **Evidence:**
+  * `/tmp/rtsp.log`: `ALSA hw:0,0 negotiated rate=32000 Hz (decimate=4:1 -> 8000 Hz PCMA, period=4096, buf=32768)` (128 ms period, 1024 ms ring buffer). Zero `-EPIPE`/overrun/read error lines after 10 s live RTSP capture; `top -bn1`: `snx_rtsp_server_auth` `7.6%` CPU (`53.8%` idle).
+  * Live 10 s TV comparison (same Welch 1024-pt Hann FFT script across `tv_sample_after.wav`, `tv_sample_16k.wav`, `tv_sample_32k.wav`; `0.000%` clip, `peak=-10.8 dB`, `dc=0.00001`, `RMS min=-49.7 / med=-33.5 / p90=-25.8 / max=-21.3 dB`):
+    * `1800–2000 Hz`: `-40.7 → -35.7 dB` (`+5.0 dB` vs 16 kHz)
+    * `2000–2200 Hz`: `-41.7 → -31.9 dB` (`+9.8 dB`)
+    * `2200–2400 Hz`: `-48.2 → -27.3 dB` (**`+21.0 dB`**)
+    * `2400–2600 Hz`: `-63.7 → -36.0 dB` (**`+27.7 dB`**)
+    * `2600–2800 Hz`: `-64.4 → -40.6 dB` (**`+23.8 dB`**)
+    * `2800–3000 Hz`: `-64.6 → -40.2 dB` (**`+24.3 dB`**)
+    * `3000–3200 Hz`: `-62.4 → -40.8 dB` (**`+21.6 dB`**)
+    * `3200–3400 Hz`: `-64.5 → -46.1 dB` (**`+18.5 dB`**)
+    * `3400–3600 Hz`: `-65.3 → -44.6 dB` (**`+20.7 dB`**)
+    * `3600–3800 Hz`: `-65.2 → -50.8 dB` (**`+14.4 dB`**)
+    * `3800–4000 Hz`: `-65.0 → -52.6 dB` (**`+12.5 dB`**)
+  * `ffmpeg astats`: `DC offset=0.000013`, `Peak=-10.78 dB`, `RMS=-30.19 dB`, `Noise floor=-62.70 dB`, `Flat factor=0.00`.
+  * ELF audit clean (`6` `DT_NEEDED`, no `RPATH`/`RUNPATH`), MD5 parity `6f855e2d21a3c90b12851f50b8a0eaef`, `make test` **6/6 PASSED**.
+* **Consequence:** Full telephone/wide-speech bandwidth (`220–4000 Hz`) is now delivered over standard `PCMA/8000/1`. Note: `2200–2400 Hz` peaks slightly hot (`-27.3 dB`) due to `VocalPresenceEQ +5.5 dB @ 2100 Hz` — user listening feedback will determine if EQ boost should be dialed back slightly.
+* **Refs:** `src/snx_rtsp_server/sn98600_record_audio.cpp`, `custom_os/rootfs_overlay/usr/bin/snx_rtsp_server_auth`, `snx_aud_sigma.ko`.
