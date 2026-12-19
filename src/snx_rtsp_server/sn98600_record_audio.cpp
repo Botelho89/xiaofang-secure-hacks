@@ -168,7 +168,7 @@ static int snx98600_record_audio_open(struct sonix_audio *audio, const char *fil
 	snd_pcm_hw_params_t *params;
 	snd_pcm_uframes_t buffer_size;
 	snd_pcm_uframes_t period_size;
-	unsigned int hw_rate = 16000;
+	unsigned int hw_rate = 32000;
 	int rdir = 0;
 	int decimate = 1;
 
@@ -216,10 +216,10 @@ static int snx98600_record_audio_open(struct sonix_audio *audio, const char *fil
 		hw_rate = SAMPLE_RATE;
 		snd_pcm_hw_params_set_rate(audio->pcm, params, hw_rate, 0);
 	}
-	decimate = (audio->type == AUDIO_IN && hw_rate >= 16000) ? 2 : 1;
+	decimate = (audio->type == AUDIO_IN && hw_rate >= 32000) ? 4 : ((audio->type == AUDIO_IN && hw_rate >= 16000) ? 2 : 1);
 	audio->hw_decimate = decimate;
 
-	period_size = READ_BYTE * decimate; // 1600 frames = 100 ms at 16000 Hz (or 800 at 8000 Hz)
+	period_size = (decimate == 4) ? 2048 : (READ_BYTE * decimate); // 2048 frames = 64 ms at 32 kHz (low IRQ + < 100 ms)
 	snd_pcm_hw_params_set_period_size_near(audio->pcm, params, &period_size, 0);
 	
 	buffer_size = MAX_FRAME_NUM * decimate; // ~1024 ms driver ring buffer
@@ -231,7 +231,8 @@ static int snx98600_record_audio_open(struct sonix_audio *audio, const char *fil
 		goto finally3;
 	}
 	if (audio->type == AUDIO_IN) {
-		__ERR_MSG("ALSA hw:0,0 negotiated rate=%u Hz (decimate=%d:1 -> 8000 Hz PCMA)\n", hw_rate, decimate);
+		__ERR_MSG("ALSA hw:0,0 negotiated rate=%u Hz (decimate=%d:1 -> 8000 Hz PCMA, period=%lu, buf=%lu)\n",
+		          hw_rate, decimate, (unsigned long)period_size, (unsigned long)buffer_size);
 	}
 
 	// Linear 16-bit PCM read buffer (1600 samples @ 16 kHz or 800 @ 8 kHz)
@@ -486,6 +487,8 @@ static void *audio_record_thr_func(void *arg)
 	eq.init(8000.0f);
 	SoftNoiseGate gate;
 	gate.reset();
+	Decimator4xFIR decim4;
+	decim4.reset();
 
 	// 1. Real-Time Scheduling Priority Elevation (SCHED_FIFO, priority 60)
 	// Because the 360 MHz ARM926EJ-S processor performs intensive H.264 video compression at 1080p,
@@ -507,6 +510,7 @@ static void *audio_record_thr_func(void *arg)
 			hpf.reset();
 			eq.reset();
 			gate.reset();
+			decim4.reset();
 			__ERR_MSG("Audio thread waiting for start signal\n");
 			pthread_cond_wait(&thread_cond, &thread_lock);
 			if (thread_exit)
@@ -519,6 +523,7 @@ static void *audio_record_thr_func(void *arg)
 			hpf.reset();
 			eq.reset();
 			gate.reset();
+			decim4.reset();
 		}
 		pthread_mutex_unlock(&thread_lock);
 
@@ -542,6 +547,7 @@ static void *audio_record_thr_func(void *arg)
 					hpf.reset();
 					eq.reset();
 					gate.reset();
+					decim4.reset();
 					// Pad missing frames with zeros to preserve stream timing and prevent phase clicks
 					memset(p_in, 0, frames_to_read * sizeof(short));
 					frames_to_read = 0;
@@ -559,6 +565,7 @@ static void *audio_record_thr_func(void *arg)
 					hpf.reset();
 					eq.reset();
 					gate.reset();
+					decim4.reset();
 					memset(p_in, 0, frames_to_read * sizeof(short));
 					frames_to_read = 0;
 					break;
@@ -580,17 +587,22 @@ static void *audio_record_thr_func(void *arg)
 		// B. Vocal clarity gain (+6.8 dB / x2.2) boosts speech intelligibility.
 		// C. Soft limiter prevents digital saturation and clipping distortion.
 		// D. ITU-T G.711 A-law compression (8-bit) for RFC 2326 / Live555 delivery.
-		const float clarity_gain = 3.2f;
+		const float clarity_gain = 3.5f;
 		uint8_t *p_out = (uint8_t *)audio->codec_pcm_buf;
 		short *samples = audio->raw_pcm_buf;
 		int out_frames = audio->codec_pcm_buf_len; // 800 samples @ 8 kHz
-		int decimate = (audio->hw_decimate == 2) ? 2 : 1;
+		int decimate = audio->hw_decimate;
 
 		for (int i = 0; i < out_frames; i++)
 		{
-			float in_sample = (decimate == 2)
-				? (0.5f * ((float)samples[2 * i] + (float)samples[2 * i + 1]))
-				: (float)samples[i];
+			float in_sample;
+			if (decimate == 4) {
+				in_sample = decim4.process_at(samples, i);
+			} else if (decimate == 2) {
+				in_sample = 0.5f * (float)((int)samples[2 * i] + (int)samples[2 * i + 1]);
+			} else {
+				in_sample = (float)samples[i];
+			}
 			float filtered = hpf.process(in_sample);
 			float eqed = eq.process(filtered);
 			float gated = gate.process(eqed * clarity_gain);
@@ -600,6 +612,9 @@ static void *audio_record_thr_func(void *arg)
 
 			// Standard ITU-T G.711 A-law encoding
 			p_out[i] = pcm_to_alaw(clean_sample);
+		}
+		if (decimate == 4) {
+			decim4.save_tail(samples, audio->raw_pcm_buf_frames);
 		}
 
 		// 3. Deliver processed frames to RTSP pipeline

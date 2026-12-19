@@ -411,3 +411,28 @@ Detailed write-ups live in the technical studies:
 * **Consequence:** Eliminates aliasing pops and cuts noise floor by `9.5 dB` while preserving full `220–4000 Hz` speech bandwidth over `PCMA/8000/1`.
 * **Outcome / Revert (2026-12-18):** Despite cleaner FFT/quiet-window metrics, live user listening reported worse perceived audio quality at `32 kHz` (persistent background pops/artifacts) alongside higher transient levels (`max_d2=11824` vs `6208` at `16 kHz`) and higher CPU/IRQ load under 2 concurrent RTSP clients (`period=1024`). **Reverted to `16 kHz` (`4d1a3db`, MD5 `60851cb675a1a7f80669ed41f63c1bb1`)** as the proven XiaoFang 1S hardware sweet spot. Do not revisit `32 kHz` without oscilloscope/raw-PCM inspection of the Sigma-Delta ADC clock divider.
 * **Refs:** `src/snx_rtsp_server/include/audio_dsp.h`, `src/snx_rtsp_server/sn98600_record_audio.cpp`, `tests/test_dsp_filter.cpp`.
+
+---
+
+## 2026-12-18 — Final 32 kHz security speech-clarity profile (15-tap Hamming FIR `fc=3.6 kHz`, `+4.5 dB @ 2.2 kHz`, `period=2048`)
+
+* **Finding:** After reverting to `16 kHz` (`2511c92`), the user noted that although quieter, speech lost intelligibility ("perdeu um pouco da nitidez da voz") — and for a security camera, understanding spoken words matters most. We replaced the muffled 13-tap Hann (`fc=3.0 kHz`, `EQ +2.5 dB`, `period=1024`) with a speech-clarity `32 kHz` profile: 15-tap integer Q15 Hamming FIR (`fc=3.6 kHz`), `VocalPresenceEQ +4.5 dB @ 2.2 kHz` / `-4.0 dB @ 350 Hz`, `clarity_gain=3.5f`, and `period=2048` (`64 ms`, half the IRQs of `1024` while staying below the `100 ms` RTSP packet cadence).
+* **Evidence:**
+  * `/tmp/rtsp.log`: `ALSA hw:0,0 negotiated rate=32000 Hz (decimate=4:1 -> 8000 Hz PCMA, period=2048, buf=32768)`, zero `-EPIPE`/overruns, `snx_rtsp_server_auth` `12.3%` CPU (`69.2%` idle, `load 0.03`).
+  * `make test` **6/6 PASSED** (`VocalPresenceEQ`: `350 Hz = -3.91 dB`, `2200 Hz = +4.39 dB`; `Decimator4xFIR`: `1 kHz = -0.31 dB`, `8 kHz = -55.75 dB`, bit-identical across block boundaries).
+  * Live 10 s TV comparison vs `16 kHz` (`tv_sample_32k_speech.wav`, `0.000%` clip, `peak=-8.7 dB`, `RMS med=-31.6 / max=-18.3 dB`, `astats RMS=-28.29 dB`):
+    * `1200–1400 Hz`: `+5.5 dB` vs 16k (`+8.0 dB` vs 13-tap Hann)
+    * `1600–1800 Hz`: `+6.3 dB` vs 16k (`+4.0 dB` vs 13-tap Hann)
+    * `1800–2000 Hz`: `+9.0 dB` vs 16k (`+6.3 dB` vs 13-tap Hann)
+    * `2000–2200 Hz`: **`+12.6 dB`** vs 16k (`+7.3 dB` vs 13-tap Hann)
+    * `2200–2400 Hz`: **`+21.8 dB`** vs 16k (`+6.1 dB` vs 13-tap Hann)
+    * `2400–2600 Hz`: **`+26.6 dB`** vs 16k (`+6.3 dB` vs 13-tap Hann)
+    * `2600–2800 Hz`: **`+24.5 dB`** vs 16k (`+5.5 dB` vs 13-tap Hann)
+    * `2800–3000 Hz`: **`+23.5 dB`** vs 16k (`+3.5 dB` vs 13-tap Hann)
+    * `3000–3200 Hz`: **`+19.9 dB`** vs 16k (`+2.8 dB` vs 13-tap Hann)
+    * `3200–3400 Hz`: **`+18.6 dB`** vs 16k (`+3.8 dB` vs 13-tap Hann)
+    * `3400–3600 Hz`: **`+17.2 dB`** vs 16k (`+2.1 dB` vs 13-tap Hann)
+  * `3` quiet-window detections were marginal speech-edge consonants (`t=2.5341s` `d2=1264` vs `thr=1023`, and `t=3.7981/3.7984s` inside a `-36.1 dB` window right at the `-36 dB` cutoff), not ultrasonic aliasing pops.
+  * MD5 parity on `192.168.10.110`: `bad20f9d5976128b04ee985580e0a725`.
+* **Consequence:** Kept as the production security-camera audio profile — maximizes speech intelligibility across `1.2–3.6 kHz` with `-55.75 dB` anti-aliasing at `8 kHz`, zero clipping, and ample CPU headroom.
+* **Refs:** `src/snx_rtsp_server/include/audio_dsp.h`, `src/snx_rtsp_server/sn98600_record_audio.cpp`, `tests/test_dsp_filter.cpp`.

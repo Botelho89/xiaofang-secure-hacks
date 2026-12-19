@@ -119,9 +119,9 @@ public:
 };
 
 /* ===========================================================================
- * DSP: VocalPresenceEQ (calibrated from live TV spectrum on XiaoFang 1S)
+ * DSP: VocalPresenceEQ (tuned for security-camera speech intelligibility)
  * - low_trim: -4.0 dB @ 350 Hz (Q=0.8) tames boomy 200-500 Hz enclosure peak
- * - presence: +5.5 dB @ 2100 Hz (Q=0.85) lifts 1.2-3.2 kHz speech clarity
+ * - presence: +4.5 dB @ 2200 Hz (Q=0.85) keeps consonants crisp at 32 kHz
  * =========================================================================== */
 class VocalPresenceEQ {
 private:
@@ -131,7 +131,7 @@ private:
 public:
 	void init(float fs = 8000.0f) {
 		low_trim.init_peaking(350.0f, fs, 0.8f, -4.0f);
-		presence.init_peaking(2100.0f, fs, 0.85f, 5.5f);
+		presence.init_peaking(2200.0f, fs, 0.85f, 4.5f);
 	}
 
 	void reset() {
@@ -141,6 +141,68 @@ public:
 
 	inline float process(float sample) {
 		return presence.process(low_trim.process(sample));
+	}
+};
+
+/* ===========================================================================
+ * DSP: Decimator4xFIR (15-tap symmetric Q15 Hamming anti-aliasing FIR)
+ * Downsamples 32000 Hz -> 8000 Hz (fc = 3600 Hz):
+ *   1 kHz: -0.3 dB | 2 kHz: -1.4 dB | 3 kHz: -3.7 dB | 8 kHz: -56.3 dB
+ * Integer-only MAC (zero soft-float calls inside FIR), max |acc| ~1.11e9
+ * (safe inside signed 32-bit int).
+ * =========================================================================== */
+class Decimator4xFIR {
+public:
+	short hist[14];
+
+	Decimator4xFIR() { reset(); }
+
+	void reset() {
+		for (int i = 0; i < 14; i++) hist[i] = 0;
+	}
+
+	inline int tap_sample(const short *buf, int base_idx) const {
+		return (base_idx < 0) ? (int)hist[14 + base_idx] : (int)buf[base_idx];
+	}
+
+	inline float process_at(const short *buf, int out_idx) const {
+		int end = 4 * out_idx; /* input indices [end - 14 .. end] */
+		int x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14;
+		if (end >= 14) {
+			const short *p = buf + (end - 14);
+			x0  = p[0];  x1  = p[1];  x2  = p[2];  x3  = p[3];  x4  = p[4];
+			x5  = p[5];  x6  = p[6];  x7  = p[7];  x8  = p[8];  x9  = p[9];
+			x10 = p[10]; x11 = p[11]; x12 = p[12]; x13 = p[13]; x14 = p[14];
+		} else {
+			x0  = tap_sample(buf, end - 14); x1  = tap_sample(buf, end - 13);
+			x2  = tap_sample(buf, end - 12); x3  = tap_sample(buf, end - 11);
+			x4  = tap_sample(buf, end - 10); x5  = tap_sample(buf, end - 9);
+			x6  = tap_sample(buf, end - 8);  x7  = tap_sample(buf, end - 7);
+			x8  = tap_sample(buf, end - 6);  x9  = tap_sample(buf, end - 5);
+			x10 = tap_sample(buf, end - 4);  x11 = tap_sample(buf, end - 3);
+			x12 = tap_sample(buf, end - 2);  x13 = tap_sample(buf, end - 1);
+			x14 = tap_sample(buf, end);
+		}
+		int acc = 7478 * x7
+		        + 6557 * (x6 + x8)
+		        + 4319 * (x5 + x9)
+		        + 1931 * (x4 + x10)
+		        +  358 * (x3 + x11)
+		        -  205 * (x2 + x12)
+		        -  197 * (x1 + x13)
+		        -  118 * (x0 + x14);
+		return (float)acc * (1.0f / 32768.0f);
+	}
+
+	inline void save_tail(const short *buf, int in_frames) {
+		if (in_frames >= 14) {
+			const short *tail = buf + (in_frames - 14);
+			for (int i = 0; i < 14; i++) hist[i] = tail[i];
+		} else {
+			int keep = 14 - in_frames;
+			for (int i = 0; i < keep; i++) hist[i] = hist[i + in_frames];
+			for (int i = 0; i < in_frames; i++) hist[keep + i] = buf[i];
+		}
 	}
 };
 
