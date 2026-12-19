@@ -409,4 +409,5 @@ Detailed write-ups live in the technical studies:
     * `clip=0.000%`, `DC offset=0.000015`, `Flat factor=0.00`.
   * `make test` **6/6 PASSED** (including new `Decimator4xFIR` unit test: `1 kHz = -0.57 dB`, `8 kHz = -44.60 dB`, bit-identical across block boundaries). MD5 parity `1dcb5f01cd151da393b62ed9c2d4e6d5`.
 * **Consequence:** Eliminates aliasing pops and cuts noise floor by `9.5 dB` while preserving full `220–4000 Hz` speech bandwidth over `PCMA/8000/1`.
+* **Outcome / Revert (2026-12-18):** Despite cleaner FFT/quiet-window metrics, live user listening reported worse perceived audio quality at `32 kHz` (persistent background pops/artifacts) alongside higher transient levels (`max_d2=11824` vs `6208` at `16 kHz`) and higher CPU/IRQ load under 2 concurrent RTSP clients (`period=1024`). **Reverted to `16 kHz` (`4d1a3db`, MD5 `60851cb675a1a7f80669ed41f63c1bb1`)** as the proven XiaoFang 1S hardware sweet spot. Do not revisit `32 kHz` without oscilloscope/raw-PCM inspection of the Sigma-Delta ADC clock divider.
 * **Refs:** `src/snx_rtsp_server/include/audio_dsp.h`, `src/snx_rtsp_server/sn98600_record_audio.cpp`, `tests/test_dsp_filter.cpp`.
