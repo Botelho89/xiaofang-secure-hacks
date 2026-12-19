@@ -305,3 +305,16 @@ Detailed write-ups live in the technical studies:
   * Verified `make test` **6/6 PASSED**, 100% MD5 parity on `192.168.10.110`, `Smart Auto init -> NIGHT (gain=6144, ldr=0, night>=4500, day<=3400)` in `logread`, and live UI badge `AE Gain: 6144 (FPS: 10)`.
 * **Consequence:** Indoor LED lighting now cleanly holds/exits Day Mode while dark rooms transition reliably to Night Mode without solenoid clicking.
 * **Refs:** `src/fang_hwmon/motion_math.h`, `src/fang_hwmon/main.c`, `www/cgi-bin/camera`, `tests/test_motion_math.c`.
+
+---
+
+## 2026-12-18 — ISP AE `min_fps` kernel clamp, `outdoor_mode`, and `fps_ctrl` verification
+
+* **Finding:** On SC2135 / `snx_isp.ko`, `/proc/isp/ae/min_fps` silently ignores values above 7 (returns `rc=0` but reads back `7`). Disassembly of `ae_min_fps_write_proc` confirmed it clamps input to `0..8` (`cmp r0, #8; movhi sl, #8`). By contrast, `/proc/isp/ae/outdoor_mode` (`0`/`1`) and `/proc/isp/ae/fps_ctrl` (`0`/`1`) both persist cleanly.
+* **Evidence:**
+  * Live test on `192.168.10.110`: writing `12`, `0xc`, and `15` to `/proc/isp/ae/min_fps` all returned `rc=0` while `cat` stayed `7`.
+  * `outdoor_mode=1` → `0` persisted cleanly; in the lit room (`gain=0x9f0`, `exp_time=0x65b99`, `absy=24`, `fps=24`) values did not shift over 3 s (it mainly affects bright daylight anti-blowout curves).
+  * `fps_ctrl` toggled and persisted cleanly (`1 -> 0 -> 1`).
+  * `3072 kbps` and `4096 kbps` H.264 bitrate options were already present in `/cgi-bin/camera`.
+* **Consequence:** Wired `ISP_OUTDOOR_MODE` (default `0` = Indoor) and `ISP_FPS_CTRL` (default `1` = Dynamic FPS, `0` = Fixed FPS for sharper night motion) in `fang-isp-apply` and `/cgi-bin/camera`; dropped `ISP_MIN_FPS`.
+* **Refs:** `custom_os/rootfs_overlay/usr/bin/fang-isp-apply`, `custom_os/rootfs_overlay/www/cgi-bin/camera`, `snx_isp.ko`.

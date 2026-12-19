@@ -37,6 +37,20 @@ apply_general()
 {
   [ -n "$ISP_FLIP" ] && [ -w /proc/isp/mirror-flip/mode ] && echo "$ISP_FLIP" > /proc/isp/mirror-flip/mode 2>/dev/null
   [ -n "$ISP_HZ" ] && [ -w /proc/isp/ae/light-freqency-hz ] && echo "$ISP_HZ" > /proc/isp/ae/light-freqency-hz 2>/dev/null
+  if [ -w /proc/isp/ae/outdoor_mode ]; then
+    if [ "${ISP_OUTDOOR_MODE:-0}" = "1" ]; then
+      echo "1" > /proc/isp/ae/outdoor_mode 2>/dev/null
+    else
+      echo "0" > /proc/isp/ae/outdoor_mode 2>/dev/null
+    fi
+  fi
+  if [ -w /proc/isp/ae/fps_ctrl ]; then
+    if [ "${ISP_FPS_CTRL:-1}" = "0" ]; then
+      echo "0" > /proc/isp/ae/fps_ctrl 2>/dev/null
+    else
+      echo "1" > /proc/isp/ae/fps_ctrl 2>/dev/null
+    fi
+  fi
   if [ -x /usr/bin/fang-hwmon ]; then
     hw_pid="$(pidof fang-hwmon 2>/dev/null | awk '{print $1}')"
     if [ -n "$hw_pid" ]; then

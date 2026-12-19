@@ -27,6 +27,8 @@ IR_NIGHT_GAIN="${IR_NIGHT_GAIN:-4500}"
 IR_DAY_GAIN="${IR_DAY_GAIN:-3400}"
 ISP_FLIP="${ISP_FLIP:-0x0}"
 ISP_HZ="${ISP_HZ:-0x3c}"
+ISP_OUTDOOR_MODE="${ISP_OUTDOOR_MODE:-0}"
+ISP_FPS_CTRL="${ISP_FPS_CTRL:-1}"
 ISP_OSD="${ISP_OSD:-0x0}"
 ISP_OSD_TXT="${ISP_OSD_TXT:-XiaoFang}"
 ISP_OSD_FONT="${ISP_OSD_FONT:-sans}"
@@ -121,6 +123,8 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         max_day=$(( ${IR_NIGHT_GAIN:-4500} - 300 ))
         [ "${IR_DAY_GAIN:-3400}" -gt "$max_day" ] && IR_DAY_GAIN="$max_day"
         if [ "$F_hz" = "0x32" ]; then ISP_HZ="0x32"; else ISP_HZ="0x3c"; fi
+        if [ "$F_outdoor_mode" = "1" ]; then ISP_OUTDOOR_MODE="1"; else ISP_OUTDOOR_MODE="0"; fi
+        if [ "$F_fps_ctrl" = "0" ]; then ISP_FPS_CTRL="0"; else ISP_FPS_CTRL="1"; fi
         if [ -n "$F_osd" ]; then ISP_OSD="0x1"; else ISP_OSD="0x0"; fi
         if [ -n "$F_osd_tz" ]; then ISP_OSD_TZ="1"; else ISP_OSD_TZ="0"; fi
 
@@ -516,6 +520,25 @@ cat << EOF
         <label for="ir_day_gain">Exit Night Gain (200&ndash;5500)</label>
         <input type="number" id="ir_day_gain" name="ir_day_gain" min="200" max="5500" value="${IR_DAY_GAIN:-3400}">
         <div style="font-size:0.75rem;color:var(--text-muted);margin-top:0.3rem;">Switches Night &rarr; Day when AE Gain &le; value (or LDR=1). Kept &ge;300 below Enter Gain.</div>
+      </div>
+    </div>
+
+    <div class="form-row" style="margin-top:0.9rem;">
+      <div>
+        <label for="outdoor_mode">Exposure Environment (AE Curve)</label>
+        <select id="outdoor_mode" name="outdoor_mode">
+          <option value="0" $( [ "${ISP_OUTDOOR_MODE:-0}" = "0" ] && echo "selected" )>Indoor (0 &mdash; Recommended for rooms)</option>
+          <option value="1" $( [ "$ISP_OUTDOOR_MODE" = "1" ] && echo "selected" )>Outdoor (1 &mdash; Bright sunlight anti-blowout)</option>
+        </select>
+        <div style="font-size:0.75rem;color:var(--text-muted);margin-top:0.3rem;">(Default: Indoor)</div>
+      </div>
+      <div>
+        <label for="fps_ctrl">Low-Light Shutter Mode</label>
+        <select id="fps_ctrl" name="fps_ctrl">
+          <option value="1" $( [ "${ISP_FPS_CTRL:-1}" = "1" ] && echo "selected" )>Dynamic FPS (Brighter in dark)</option>
+          <option value="0" $( [ "$ISP_FPS_CTRL" = "0" ] && echo "selected" )>Fixed FPS (Sharper night motion)</option>
+        </select>
+        <div style="font-size:0.75rem;color:var(--text-muted);margin-top:0.3rem;">(Default: Dynamic FPS)</div>
       </div>
     </div>
 
